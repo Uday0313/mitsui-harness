@@ -274,7 +274,7 @@ Build order that follows the dependencies: [F1](#f1), [F2](#f2), [F3](#f3), [F4]
 **Acceptance criteria.**
 1. Test in Web Chat returns an answer.
 2. After the app is installed in the pilot channel, a Mitsui test user asks a question and receives a table plus SQL in the channel.
-3. A POST to `/api/messages` with an invalid or missing Bot Framework JWT is rejected before it reaches the assistant.
+3. A POST to `/api/messages` with an invalid or missing Bot Framework JWT is rejected before it reaches the assistant. The endpoint has AWS WAF managed rules and a rate limit, and is removed at POC end unless Mitsui keeps it (InfoSec Q10, 2026-12-03).
 4. The answer reflects the asker's permissions: User C gets no restricted tables.
 5. The median and typical (for example p90) latency for the frozen question set is under 60 seconds, shown in the dashboard report.
 6. All 15 pilot users are in the Entra groups, the Team and the pilot channel, and each completes at least one question.
@@ -299,7 +299,7 @@ Build order that follows the dependencies: [F1](#f1), [F2](#f2), [F3](#f3), [F4]
 1. InfoSec approves the connection method in writing, including acceptance that returned rows reach the Claude client and its model provider.
 2. On a Mitsui-managed laptop, a member of `sg-wda-itpmo-tools` signs in through Entra (MFA applies) from Claude Code and from Claude Desktop.
 3. From each client, a recorded session shows list, describe, sample and SELECT working.
-4. A user outside `sg-wda-itpmo-tools` cannot use the tools.
+4. A user outside `sg-wda-itpmo-tools` cannot use the tools. The Gateway client entry point has AWS WAF and a per-user rate limit, and WDA-Clients access tokens last 1 hour or less with MFA required (InfoSec Q11, 2026-12-03).
 5. Users A, B and C get the same permission results as in Teams.
 6. A write attempt from each client is refused.
 7. The IT/PMO lead signs off on the recorded sessions.
@@ -327,7 +327,7 @@ Build order that follows the dependencies: [F1](#f1), [F2](#f2), [F3](#f3), [F4]
 4. Logs and the Bedrock invocation log are encrypted with the customer-managed KMS key, and only the people InfoSec named can read them.
 5. The dashboard shows latency, errors and throttling, and the latency report supports the 60-second claim.
 6. A test alarm reaches every recipient on the Mitsui distribution list.
-7. Retention uses AWS defaults and this is recorded in the runbook.
+7. Retention follows InfoSec Q9 (2026-12-03): Bedrock invocation logs until 90 days after POC end; CloudTrail, AgentCore Observability and DMS logs for the POC plus 1 year. Log readers use a named Entra group, and log-bucket access is logged by CloudTrail. Recorded in the runbook. (Replaces "AWS defaults", updated 2026-12-05.)
 
 **Dependencies.**
 
@@ -380,6 +380,7 @@ Build order that follows the dependencies: [F1](#f1), [F2](#f2), [F3](#f3), [F4]
 5. Noah Jackson records the keep, pause or tear down decision.
 6. CapNexus access is removed after handover.
 7. D10 and D11 are submitted with acceptance forms, and the 8-business-day review period is recorded (ends by Fri Jan 8, 2027).
+8. On tear-down, copied data, staging files and secrets are deleted within 30 days, and a teardown report lists each resource deleted or disabled with its date. The VPN, the read-only SQL login and the bot endpoint are disabled unless Mitsui keeps them. Keep or pause removes CapNexus access at handover (InfoSec Q3, Q5, Q10, Q12; added 2026-12-05).
 
 **Dependencies.**
 
