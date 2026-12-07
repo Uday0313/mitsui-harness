@@ -46,7 +46,7 @@ Rules:
 | `entra_issuer_url` | DEP-14 | `TBD (sandbox: any OIDC provider)` | placeholder |
 | `wda_api_audience` | DEP-14 | `TBD` | placeholder |
 | `entra_groups` | DEP-14 | `sg-wda-users-well, sg-wda-users-geo, sg-wda-users-econ, sg-wda-econ-sensitive, sg-wda-itpmo-tools, sg-wda-admins, sg-wda-capnexus-engineers` | set |
-| `identity_mode` | DEP-27 | `propagated` (or `group_fallback`, SOW Assumption 8). Set by F06-S07 | placeholder |
+| `identity_mode` | DEP-27 | `group_fallback` (build default, RAID D-18, 2026-12-05); `propagated` behind the switch. F06-S07 confirms after Noah Jackson accepts the fallback | placeholder |
 | `test_users` | DEP-14 | `TBD (Entra UPNs for test users A, B, C)` | placeholder |
 | `access_matrix_file` | DEP-16 | `config/access-matrix.yaml` (Appendix E3) | placeholder |
 | `s3_tables_namespace` | none | `wda` (proposed default) | placeholder |
@@ -92,6 +92,24 @@ Notes on values:
   `onprem_cidrs`. The host and port are the same values as `sql_server_endpoints`. They are
   kept separately because the security group needs CIDRs and ports, and a later endpoint change
   must update both. Offline synth only so far: nothing is deployed and reachability is untested.
+
+## Proposed for F9 to F14 (added 2026-12-05, not yet agreed)
+
+Raised in the F9 to F14 feature files' Open points. Not referenced by any story's `params` until agreed.
+
+| Parameter | Source DEP | Placeholder or proposed default | Status |
+|---|---|---|---|
+| `bedrock_guardrail_id` | none | Created by F09-S04 | proposed |
+| `bot_waf_rate_limit` | DEP-05 (InfoSec Q10) | 300 requests per 5 minutes per IP (proposed) | proposed |
+| `azure_bot_app_id` | DEP-18, DEP-14 | WDA-TeamsBot app ID from the Entra admin | proposed |
+| `teams_pilot_channel` | DEP-19 | Team and channel name from Noah Jackson | proposed |
+| `client_rate_limit_per_user` | DEP-20 (InfoSec Q11) | Requests per minute per user at the client entry point (F11-S01) | proposed |
+| `pilot_lead` | DEP-22 | Named by Noah Jackson | proposed |
+| `question_tolerance` | DEP-21 | Agreed with the SMEs at the freeze (F13-S02) | proposed |
+| `acceptance_matrix_file` | DEP-23 | `user-stories/evidence/F13/acceptance-matrix.md` (proposed) | proposed |
+| `it_operations_owner` | DEP-28 | Named by Noah Jackson | proposed |
+| `readout_attendees` | DEP-28 | Named by Noah Jackson | proposed |
+| `post_poc_decision` | DEP-28 | keep, pause or tear down, decided at the readout | proposed |
 
 ## Limits (Feature List Section 6)
 

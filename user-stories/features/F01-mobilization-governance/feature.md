@@ -35,6 +35,7 @@ Source: `WDA-POC-Feature-List.md`, F1.
 | [F01-S04](stories/F01-S04-deliverable-1-submission.md) | Submit Deliverable 1 and record the review clock | integrate | mixed | DEP-23 | ready |
 | [F01-S05](stories/F01-S05-weekly-status-report.md) | Send the weekly status report | build | mixed | none | ready |
 | [F01-S06](stories/F01-S06-slipped-dependency-handling.md) | Log slipped dependencies and shift plan dates | build | mixed | none | ready |
+| [F01-S07](stories/F01-S07-infosec-condition-tracker.md) | Track each InfoSec condition to its gate and confirm it by email | build | mixed | none | ready |
 
 ## Open points
 

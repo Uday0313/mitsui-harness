@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WDA POC Meeting Brief</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600;7..72,700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a status and decision brief for a mixed client meeting, scanned before and during the call
+   IDEA a well log: one strip per feature, read left to right, showing what has been built and where it stops
+   PICTURE feature progress strips F1 to F14 (done, ready, blocked, not yet split into stories) beside the headline figures
+   COLOUR white ground, ink #10131a, prussian #0b4f8a for built work, carmine #c1121f for blockers and internal notes
+   TYPE Literata 600 display + Literata text
+   LAYOUT title and bottom line across the top, figures then strips full width; sections below in one width; stacked on phones */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1217);--ink:light-dark(#10131a,#e7e9ee);--mute:light-dark(#545b68,#a2a9b6);--rule:light-dark(#d9dce2,#2a2f39);--pru:light-dark(#0b4f8a,#6fa8e6);--pru2:light-dark(#b9d0e8,#24415f);--car:light-dark(#c1121f,#ff7b7b);--car2:light-dark(#fbe3e5,#3a1a1e);--panel:light-dark(#f3f5f8,#161a21);--ok:light-dark(#1d6b3a,#7fd19b)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Literata,Georgia,"Times New Roman",serif;overflow-x:clip}
+.band{padding-block:clamp(24px,3.5vw,52px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,4.6vw,50px);line-height:1.05;letter-spacing:-.02em;margin:6px 0 14px;font-weight:600;text-wrap:balance}
+h2{font-size:clamp(24px,2.6vw,30px);line-height:1.12;letter-spacing:-.01em;margin:0 0 6px;font-weight:600;text-wrap:balance}
+h3{font-size:18px;margin:22px 0 6px;font-weight:600}
+p{margin:0 0 12px;max-width:72ch}
+.lede{font-size:18px;max-width:80ch}
+.meta{color:var(--mute);font-size:14px}
+.sub{color:var(--mute);margin-bottom:18px;max-width:80ch}
+a{color:var(--pru)}
+.notice{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;background:var(--panel);border:1px solid var(--rule);padding:10px 14px;font-size:14px;margin-bottom:18px}
+button{font:inherit;font-size:15px;min-height:44px;padding:8px 16px;border:1px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}
+button:hover{background:var(--panel)}
+button:focus-visible{outline:3px solid var(--pru);outline-offset:2px}
+nav.scroll{display:flex;gap:6px 18px;flex-wrap:nowrap;border-block:1px solid var(--rule);padding:10px max(5vw,16px);background:var(--bg);font-size:15px;white-space:nowrap}
+nav.scroll a{flex:none;text-decoration:none;color:var(--ink)}
+nav.scroll a:hover{color:var(--pru);text-decoration:underline}
+nav.scroll a.int{color:var(--car)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+.scroll{overflow-x:auto}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(10.5em,1fr));gap:0;border-top:2px solid var(--ink);margin:18px 0 26px}
+.fig1{padding:12px 16px 12px 0;border-bottom:1px solid var(--rule)}
+.fig1 b{display:block;font-size:clamp(30px,3.6vw,42px);line-height:1.05;font-weight:600;white-space:nowrap}
+.fig1 span{font-size:14px;color:var(--mute)}
+.fig1.r b{color:var(--car)}
+.fig1.p b{color:var(--pru)}
+.log{display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr) auto;gap:6px 14px;align-items:center}
+.log .nm{font-size:15px}
+.log .nm small{display:block;color:var(--mute);font-size:13px}
+.trk{display:flex;height:22px;background:var(--panel);border:1px solid var(--rule)}
+.trk i{display:block;height:100%}
+.d{background:var(--pru)}
+.y{background:var(--pru2)}
+.b{background:var(--car)}
+.n{background:repeating-linear-gradient(135deg,var(--rule) 0 6px,transparent 6px 12px);width:100%}
+.log .ct{font-size:14px;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--mute)}
+.key{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;color:var(--mute);margin:14px 0 4px}
+.key i{display:inline-block;width:14px;height:14px;vertical-align:-2px;margin-right:6px;border:1px solid var(--rule)}
+@media(max-width:640px){.log{grid-template-columns:minmax(0,1fr) auto}.log .trk{grid-column:1/-1;order:3}}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}
+th{text-align:left;font-weight:600;border-bottom:2px solid var(--ink);padding:8px 10px 6px 0;vertical-align:bottom}
+td{border-bottom:1px solid var(--rule);padding:8px 10px 8px 0;vertical-align:top}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.nw{white-space:nowrap}
+.pill{display:inline-block;font-size:13px;padding:1px 8px;border:1px solid currentColor;white-space:nowrap}
+.p-ok{color:var(--ok)}
+.p-pru{color:var(--pru)}
+.p-car{color:var(--car)}
+.p-mute{color:var(--mute)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22em),1fr));gap:8px 40px}
+ul{padding-left:1.2em;margin:4px 0 12px}
+li{margin-bottom:4px;max-width:75ch}
+.sec{border-top:1px solid var(--rule)}
+.weeks{display:grid;grid-template-columns:repeat(7,minmax(10.5em,1fr));border-top:2px solid var(--ink);min-width:860px}
+.wk{padding:10px 12px 12px;border-right:1px solid var(--rule)}
+.wk:last-child{border-right:0}
+.wk h4{margin:0 0 6px;font-size:15px}
+.wk h4 small{display:block;color:var(--mute);font-weight:400;font-size:13px}
+.wk ul{list-style:none;padding:0;margin:0;font-size:14px}
+.wk li{margin-bottom:6px;padding-left:10px;border-left:3px solid var(--rule)}
+.wk li.k{border-left-color:var(--car)}
+.wk.now{background:var(--panel);box-shadow:inset 0 3px 0 var(--car)}
+.route{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;margin:14px 0 8px}
+.zone{padding:12px 14px;border:1px solid var(--rule);margin-right:22px;position:relative;background:var(--panel)}
+.zone:last-child{margin-right:0}
+.zone:not(:last-child)::after{content:"";position:absolute;right:-19px;top:50%;border:8px solid transparent;border-left:12px solid var(--pru);transform:translateY(-50%)}
+.zone h4{margin:0 0 6px;font-size:15px;color:var(--pru)}
+.zone ul{margin:0;padding-left:1em;font-size:14px}
+@media(max-width:900px){.route{grid-template-columns:minmax(0,1fr)}.zone{margin:0 0 22px}.zone:not(:last-child)::after{right:auto;left:50%;top:auto;bottom:-21px;border:8px solid transparent;border-top:12px solid var(--pru);transform:translateX(-50%)}}
+.qa{border-bottom:1px solid var(--rule);padding:8px 0}
+.qa summary{cursor:pointer;font-weight:600;min-height:32px;padding:4px 0}
+.qa p{margin:6px 0 8px}
+.internal{background:var(--car2);border-top:4px solid var(--car)}
+.internal h2{color:var(--car)}
+.tag{display:inline-block;background:var(--car);color:#fff;font-size:13px;padding:2px 10px;margin-bottom:8px}
+body.present .internal,body.present a.int{display:none}
+.call{border-left:3px solid var(--pru);padding:6px 0 6px 14px;margin:10px 0 16px;max-width:80ch}
+.call.r{border-left-color:var(--car)}
+footer{color:var(--mute);font-size:14px}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0;text-align:right}.stack td::before{content:attr(data-l);color:var(--mute);text-align:left;flex:none;max-width:45%}.stack td.num{white-space:normal}}
+@media(prefers-reduced-motion:no-preference){.trk i{transition:width .6s ease}}
+</style>
+</head>
+<body>
+
+<header class="band">
+<div class="wrap">
+<div class="notice">
+<span>Sections 1 to 12 are written so they can be shown to Mitsui. <b style="color:var(--car)">Section 13 is internal to CapNexus.</b> Hide it before you share your screen.</span>
+<button id="tgl" type="button" aria-pressed="false">Hide internal notes</button>
+</div>
+<div class="meta">Mitsui E&amp;P USA × CapNexus · SOW Mitsui.CapNexus.SOW2026001 · Well Data Assistant proof of concept</div>
+<h1>Meeting brief: the code is built and tested, but the go-live dates now depend on Mitsui actions due next week</h1>
+<p class="lede">The landing zone baseline, VPN, PrivateLink, data copy and row-count check are built in code, with automated tests, and merged. Nothing is deployed to the POC account yet: we are holding deployment until Mitsui's readiness items close, so that idle resources do not run up charges. For the daily load to be stable by <b>Fri Dec 11</b> and to run unattended <b>Dec 14 to 25</b>, the approved table list, the read-only SQL logins, the VPN change window, the Entra session and the Bedrock quota all need to close around <b>Tue Dec 8 to Wed Dec 9</b>. If they don't, the plan moves day for day under SOW Assumption 8.</p>
+<div class="meta">Prepared Sat Dec 5, 2026 from the planning repository (commit 7b55930), the RAID log, the dependency register and the InfoSec answers of Dec 3. End of Week 3 of 6.</div>
+
+<div class="figs">
+<div class="fig1 p"><b>23 of 70</b><span>stories done (F1 to F8)</span></div>
+<div class="fig1"><b>20</b><span>stories ready for the build team now</span></div>
+<div class="fig1 r"><b>27</b><span>stories blocked on Mitsui or AWS</span></div>
+<div class="fig1 r"><b>26 of 29</b><span>dependencies still open (14 not started)</span></div>
+<div class="fig1"><b>26 PRs</b><span>merged to the two code repositories</span></div>
+<div class="fig1"><b>Dec 24</b><span>planned readout and handover</span></div>
+</div>
+
+<h2>Progress by feature</h2>
+<p class="sub">One strip per feature, in build order. F9 to F14 (assistant, Teams, clients, audit, tests, readout) are Week 4 to 6 work and have not been split into stories yet.</p>
+<div class="log" id="log"></div>
+<div class="key"><span><i class="d"></i>Done</span><span><i class="y"></i>Ready to build</span><span><i class="b"></i>Blocked</span><span><i class="n"></i>Not yet split into stories</span></div>
+</div>
+</header>
+
+<nav class="scroll" aria-label="Sections">
+<a href="#agenda">1 Agenda</a><a href="#asks">2 Asks of Mitsui</a><a href="#decisions">3 Decisions</a><a href="#timeline">4 Timeline</a><a href="#sow">5 SOW</a><a href="#done">6 Work done</a><a href="#criteria">7 Acceptance</a><a href="#arch">8 Architecture</a><a href="#security">9 Security</a><a href="#cost">10 Cost</a><a href="#domain">11 Domain and tech</a><a href="#qa">12 Q&amp;A, next phase</a><a href="#internal" class="int">13 Internal</a>
+</nav>
+
+<main>
+<section class="band" id="agenda"><div class="wrap">
+<h2>1. Suggested agenda for a 60-minute meeting: status first, then asks, then decisions</h2>
+<table class="stack"><thead><tr><th>Time</th><th>Topic</th><th>Outcome wanted</th><th>Lead</th></tr></thead><tbody>
+<tr><td class="nw">5 min</td><td>Purpose, attendees, where we are in the 6 weeks</td><td>Shared view of today: end of Week 3</td><td>CapNexus</td></tr>
+<tr><td class="nw">10 min</td><td>What is built (section 6) and how it maps to the SOW deliverables (section 5)</td><td>Mitsui sees concrete progress</td><td>Solution Architect</td></tr>
+<tr><td class="nw">15 min</td><td>Asks of Mitsui, overdue first (section 2)</td><td>A named owner and date for each ask</td><td>Engagement Manager</td></tr>
+<tr><td class="nw">15 min</td><td>Decisions (section 3) and the schedule options (section 4)</td><td>Decisions recorded, schedule option chosen</td><td>Noah Jackson, CapNexus</td></tr>
+<tr><td class="nw">10 min</td><td>Security conditions, cost and holiday cover (sections 9, 10)</td><td>Matt confirms conditions; spend limit and holiday contact named</td><td>Matt Schiefelbein</td></tr>
+<tr><td class="nw">5 min</td><td>Next two weeks, readout and next-phase preview</td><td>Readout attendees and date held</td><td>CapNexus</td></tr>
+</tbody></table>
+<p class="meta">Attendees to invite: Noah Jackson (IT manager, acceptance owner), Matt Schiefelbein (security approver, network, Entra), Sean (security backup), a DBA lead, the GIS admin for SDEDBPROD if one has been named, and the GHE repository admin, for the environment ask only.</p>
+</div></section>
+
+<section class="band sec" id="asks"><div class="wrap">
+<h2>2. Asks of Mitsui: the first six gate the daily load and the Week 4 build</h2>
+<p class="sub">Ordered by how much each one blocks. "Due" is the date in the agreed plan. Under SOW Assumption 8 the timeline moves day for day with these.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>#</th><th>Ask</th><th>Owner</th><th>Due</th><th>What it unblocks</th></tr></thead><tbody>
+<tr><td>1</td><td><b>Approved table list</b> (Appendix E1) for MEPWELL, SDEDBPROD and MEPS_ARIES, signed. InfoSec has already approved the copy of whatever is on the list (Q5).</td><td>Noah Jackson</td><td class="nw"><span class="pill p-car">Nov 27, overdue</span></td><td>First DMS load, catalog, permissions, question set</td></tr>
+<tr><td>2</td><td><b>Read-only SQL logins</b> (script A2: db_datareader, VIEW DATABASE STATE, VIEW DEFINITION), with the password entered by Mitsui into Secrets Manager. <b>Inventory scripts</b> A1, A3, A4: mixed-mode authentication, TDE and column types.</td><td>Noah Jackson, DBAs</td><td class="nw"><span class="pill p-car">Nov 20, overdue</span></td><td>DMS connection test and first load</td></tr>
+<tr><td>3</td><td><b>VPN finish:</b> confirm the static public IP and the DNS decision, plus the change-request number and approved window (Matt can expedite outside CAB).</td><td>Matt Schiefelbein</td><td class="nw"><span class="pill p-car">Nov 20, in progress</span></td><td>Network deploy, tunnels UP, TCP 1433 test</td></tr>
+<tr><td>4</td><td><b>Entra working session:</b> confirm P1 licence and that UPN equals primary email; create the 7 security groups, the WDA-API, WDA-TeamsBot and WDA-Clients registrations with admin consent, and test users A, B and C; send guest invites for CapNexus engineers.</td><td>Matt Schiefelbein</td><td class="nw"><span class="pill p-car">Nov 24 and 30 sessions not held</span></td><td>Federation, permissions, Gateway sign-in, Teams, Claude clients</td></tr>
+<tr><td>5</td><td><b>Bedrock quota:</b> the POC account's Claude Opus 5.5 and Sonnet 5.5 token quotas are 0, below the AWS defaults (30M and 6M tokens per minute), and self-service requests are refused. As account owner, ask the AWS account team to restore the defaults.</td><td>Noah Jackson with AWS</td><td class="nw"><span class="pill p-car">Target Dec 9</span></td><td>Any live Claude call: the assistant, Teams, evaluation</td></tr>
+<tr><td>6</td><td><b>SDEDBPROD approach:</b> compress the geodatabase to state 0 before each load, or grant read access to the versioned <code>_evw</code> views. Name the GIS admin. Without a decision, we load MEPWELL and MEPS_ARIES first and alarm on SDEDBPROD.</td><td>Noah Jackson (interim)</td><td class="nw"><span class="pill p-car">Nov 23, overdue</span></td><td>Current geodatabase edits in the copy</td></tr>
+<tr><td>7</td><td><b>Protected <code>poc</code> environment</b> in the Infrastructure repository (required reviewers, deploy only from <code>main</code>) and branch protection on <code>main</code>. CapNexus has write but not admin access.</td><td>Mitsui GHE admin</td><td class="nw">Dec 4</td><td>First baseline deploy through GitHub Actions</td></tr>
+<tr><td>8</td><td><b>Spend limit:</b> confirm the BudgetsSpendLimitDeny limit is raised to 2,000 USD, and name who can raise it over the holidays.</td><td>Noah Jackson</td><td class="nw">Dec 4</td><td>Avoids services stopping during the unattended window</td></tr>
+<tr><td>9</td><td><b>Teams admin approval</b> for one pilot channel, and an <b>Azure subscription or resource group</b> for the single-tenant Azure Bot.</td><td>Noah Jackson; Azure admin to be named</td><td class="nw"><span class="pill p-car">Nov 30, missed</span></td><td>Teams bot (Deliverable 6)</td></tr>
+<tr><td>10</td><td><b>Demonstration masked column:</b> approve the column CapNexus proposes. All data is classed Internal (Q6), but the SOW requires one masked column.</td><td>Matt Schiefelbein, by email</td><td class="nw">Dec 4</td><td>Masking filter and the User A/B/C test</td></tr>
+<tr><td>11</td><td><b>Daily load window</b> and blackouts from the DBAs, and confirmation of no server or VPN maintenance Dec 14 to 25.</td><td>Noah Jackson, DBAs</td><td class="nw">Week 2</td><td>Load schedule and unattended-load evidence</td></tr>
+<tr><td>12</td><td><b>SME time:</b> a data-model session (join keys, MEPWELL crosswalk), table and column descriptions, and about 30 questions with expected answers. Freeze Dec 10 with about 10 held back.</td><td>Noah Jackson, SMEs</td><td class="nw">Dec 10</td><td>Answer accuracy, the 80% criterion</td></tr>
+<tr><td>13</td><td><b>People:</b> about 15 pilot users and a pilot lead, the Claude Desktop user list (only Noah so far), UAT testers with a verifier for each criterion, and the IT operations owner and readout attendees.</td><td>Noah Jackson</td><td class="nw">Dec 7 to 14</td><td>Pilot, acceptance, handover</td></tr>
+<tr><td>14</td><td><b>Conditional Access</b> policy list for pilot, test and IT/PMO users; <b>Entra group</b> for log readers (InfoSec gave the mail address AWSMEP-Management@mitsui-ep.com).</td><td>Matt Schiefelbein</td><td class="nw">Week 3</td><td>Claude client sign-in; log access control</td></tr>
+<tr><td>15</td><td><b>Written confirmation</b> of the pre-flight answers we could not verify without management-account access (Appendix B Q5 AWS Config recorder, Q8 STS), and later the Control Tower console export.</td><td>Noah or Matt</td><td class="nw">Dec 7</td><td>Landing zone acceptance (Deliverable 2)</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band sec" id="decisions"><div class="wrap">
+<h2>3. Decisions to take in the meeting</h2>
+<table class="stack"><thead><tr><th>Decision</th><th>CapNexus recommendation</th><th>Who decides</th></tr></thead><tbody>
+<tr><td><b>Identity mode.</b> Passing each user's identity through to Athena may not work for our design: in us-east-1, identity-aware Athena workgroups run queries only through EMR Studio or SageMaker Unified Studio and do not support the federated JDBC or ODBC path the tools would use.</td><td>Accept the SOW Assumption 8 fallback now: permissions by Entra group, with the named user logged on every question at the application layer. Per-user propagation stays behind a switch and is tested as a spike.</td><td>Noah Jackson, in writing</td></tr>
+<tr><td><b>Schedule option</b> (section 4)</td><td>Option B: shift day for day from the date the gating items close, keeping the 8-week outer limit</td><td>Noah Jackson and CapNexus</td></tr>
+<tr><td><b>Unattended-load evidence.</b> Dec 25 is a holiday and the readout is Dec 24.</td><td>Export Dec 14 to 24 on Dec 24; Mitsui DBAs check the Dec 25 load on the next business day and add it.</td><td>Noah Jackson</td></tr>
+<tr><td><b>Pilot start.</b> The SOW says Week 6; the plan opens access Mon Dec 14 (Week 5).</td><td>Agree in writing to the earlier start, which gives more usage data for the readout</td><td>Noah Jackson</td></tr>
+<tr><td><b>Deliverable 1 acceptance.</b> Submitted Nov 16; the 8-business-day review ended Nov 30.</td><td>Confirm that it is accepted (no written rejection was received)</td><td>Noah Jackson</td></tr>
+<tr><td><b>Escalation path</b> above Noah</td><td>Record AWS as escalation sponsor, as noted Nov 20, and name a contact</td><td>Noah Jackson</td></tr>
+<tr><td><b>After the POC:</b> keep, pause or tear down</td><td>Preview now and decide at the readout. Tear-down follows InfoSec Q12.</td><td>Noah Jackson</td></tr>
+</tbody></table>
+</div></section>
+
+<section class="band sec" id="timeline"><div class="wrap">
+<h2>4. Timeline: we are at the end of Week 3, and Week 4 carries the most risk</h2>
+<p class="sub">Plan dates, with the load and freeze dates in red. Kick-off was Nov 11 to 12; Week 1 began Mon Nov 16.</p>
+<div class="scroll"><div class="weeks">
+<div class="wk"><h4>Week 1<small>Nov 16 to 20</small></h4><ul><li>Kick-off confirmed, owners named</li><li>D1 plan and question outline submitted</li><li>Pre-flight checks</li></ul></div>
+<div class="wk"><h4>Week 2<small>Nov 23 to 27</small></h4><ul><li>CDK baseline, KMS, budget, teardown</li><li>Table list due Nov 27</li><li>SDEDBPROD decision due Nov 23</li></ul></div>
+<div class="wk now"><h4>Week 3 · now<small>Nov 30 to Dec 4</small></h4><ul><li>SCP opened us-east-1 (Dec 2)</li><li>InfoSec approved (Dec 3)</li><li>VPC, VPN, PrivateLink, DMS code merged</li><li>Teams approval missed (Nov 30)</li></ul></div>
+<div class="wk"><h4>Week 4<small>Dec 7 to 11</small></h4><ul><li>Assistant on AgentCore Runtime</li><li>Teams bot, Claude clients</li><li>Question set frozen Dec 10</li><li class="k">Daily load stable by Fri Dec 11</li></ul></div>
+<div class="wk"><h4>Week 5<small>Dec 14 to 18</small></h4><ul><li class="k">Unattended load starts Dec 14; pipeline frozen</li><li>Pilot opens, evaluation</li><li class="k">Code freeze, evidence pack Dec 18</li></ul></div>
+<div class="wk"><h4>Week 6<small>Dec 21 to 25</small></h4><ul><li>Mitsui UAT testing</li><li class="k">Readout and handover Thu Dec 24</li><li>Dec 25 holiday load checked later</li></ul></div>
+<div class="wk"><h4>After<small>Jan 2027</small></h4><ul><li>8-week outer limit about Jan 6</li><li>Review period ends by Fri Jan 8</li></ul></div>
+</div></div>
+<h3>Schedule options to put to Noah</h3>
+<table class="stack"><thead><tr><th>Option</th><th>What it means</th><th>Trade-off</th></tr></thead><tbody>
+<tr><td><b>A. Hold the dates</b></td><td>Gating items 1 to 6 close by Tue Dec 8; first load Dec 8 to 9; unattended window Dec 14 to 25 as planned</td><td>Fewer than the planned four clean runs before Dec 11; little room to fix load issues before the freeze</td></tr>
+<tr><td><b>B. Shift day for day</b> (recommended)</td><td>Each day items slip moves the load, pilot, freeze and readout by a day (SOW Assumption 8), still inside the 8-week limit</td><td>Readout moves into early January, after the holidays, so Mitsui staff availability needs checking</td></tr>
+<tr><td><b>C. Change Control</b></td><td>If the slip goes past two weeks, the SOW requires Change Control</td><td>Paperwork, but it protects the acceptance criteria</td></tr>
+</tbody></table>
+</div></section>
+
+<section class="band sec" id="sow"><div class="wrap">
+<h2>5. SOW at a glance: 11 deliverables, 8 acceptance criteria, provided at no cost</h2>
+<div class="cols">
+<div>
+<h3>Scope</h3>
+<p>A read-only Well Data Assistant, built and piloted in six weeks. Business users ask plain-English questions in a Teams channel; IT/PMO users reach the same governed tools from Claude Code or Claude Desktop. Answers come from a daily one-way copy of approved tables from MEPWELL (about 0.2 GB), SDEDBPROD (about 10 GB) and MEPS_ARIES (about 5 GB). Every query runs as, and is logged against, the person who asked it.</p>
+<h3>Key terms</h3>
+<ul>
+<li><b>Fees:</b> 45,980 USD, fully discounted by CapNexus and AWS; total 0 USD. AWS consumption is billed to Mitsui.</li>
+<li><b>Period of performance:</b> deliverables 10 and 11 planned six weeks from kick-off; it ends at the later of acceptance or eight weeks, unless extended through Change Control.</li>
+<li><b>Acceptance:</b> 8 business days per deliverable; accepted by signature, or by silence without a written rejection.</li>
+<li><b>UAT support:</b> 2 weeks from delivery to the Mitsui test environment.</li>
+<li><b>Assumption 8:</b> dates move day for day with Mitsui dependencies; more than 2 weeks goes to Change Control; if per-user identity cannot be completed, the pilot runs on Entra group permissions.</li>
+</ul>
+</div>
+<div>
+<h3>Out of scope (for the next phase)</h3>
+<ul>
+<li>Application API tools such as Quorum</li>
+<li>More data sources (QLS/LIS, accounting and cost data) and Oracle</li>
+<li>Querying sources in place (data option B)</li>
+<li>Change data capture, high availability, production hardening, wider rollout, support after the readout</li>
+<li>Geospatial analysis, maps and ArcGIS integration (shape columns copied as text only where DMS supports them)</li>
+<li>AWS Context, Agent Registry, Microsoft Fabric; Direct Connect; landing zone extensions such as Transit Gateway or more accounts</li>
+</ul>
+<h3>Roles</h3>
+<p>Engagement Manager, Solution Architect, Data &amp; Platform Engineer, AI Engineer, Integration &amp; Test Engineer.</p>
+</div>
+</div>
+<h3>Deliverables and where each one stands</h3>
+<div class="scroll"><table class="stack"><thead><tr><th>#</th><th>Deliverable</th><th>Status</th><th>Note</th></tr></thead><tbody>
+<tr><td>D1</td><td>Confirmed project plan and question set outline</td><td><span class="pill p-ok">Submitted Nov 16</span></td><td>Review ended Nov 30; confirm acceptance</td></tr>
+<tr><td>D2</td><td>Control Tower landing zone and POC account as code, with private connectivity and pipeline</td><td><span class="pill p-pru">Built, deploy pending</span></td><td>Mitsui already ran Control Tower, so we verify it rather than launch it. Baseline, VPC, VPN and PrivateLink code merged.</td></tr>
+<tr><td>D3</td><td>Daily copy into S3 Tables, in the Glue catalog with descriptions</td><td><span class="pill p-car">Blocked on inputs</span></td><td>DMS staging, mappings, load and row-count check built; needs the table list, logins, VPN and SDEDBPROD decision</td></tr>
+<tr><td>D4</td><td>Lake Formation policy by Entra group, masking demonstrated</td><td><span class="pill p-pru">Ready to build</span></td><td>Needs the Entra session and the masked column</td></tr>
+<tr><td>D5</td><td>MCP tool layer on AgentCore Gateway, four read-only tools</td><td><span class="pill p-pru">Ready to build</span></td><td>Tool contract, Lambdas, JWT authorizer and Policy stories ready</td></tr>
+<tr><td>D6</td><td>Assistant on AgentCore Runtime in one Teams channel</td><td><span class="pill p-car">Needs quota and Teams</span></td><td>Week 4; Bedrock quota 0; Teams approval and Azure subscription open</td></tr>
+<tr><td>D7</td><td>IT/PMO access from Claude Code and Claude Desktop</td><td><span class="pill p-pru">Method approved</span></td><td>InfoSec Q11 approved Dec 3; needs Entra apps and the user list</td></tr>
+<tr><td>D8</td><td>Audit trail and CloudWatch dashboard</td><td><span class="pill p-pru">Policy approved</span></td><td>Logging and retention approved (Q9); build in Week 4</td></tr>
+<tr><td>D9</td><td>Evaluation report: accuracy, read-only and permission tests</td><td><span class="pill p-mute">Weeks 5 to 6</span></td><td>Needs the frozen question set and SMEs</td></tr>
+<tr><td>D10</td><td>Readout with run-cost estimate and next-phase recommendation</td><td><span class="pill p-mute">Draft inputs</span></td><td>Cost estimate drafted; model choice approved</td></tr>
+<tr><td>D11</td><td>Handover of IaC, configuration and runbook</td><td><span class="pill p-mute">Week 5</span></td><td>Teardown script built and tested; runbook Dec 17</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band sec" id="done"><div class="wrap">
+<h2>6. Work completed: the foundation, network and data-copy code are merged and tested</h2>
+<div class="cols">
+<div>
+<h3>Governance (F1, 6 of 6)</h3>
+<ul><li>Dependency tracker and RAID log: 29 dependencies, 17 decisions</li><li>Owners named, kick-off confirmed, D1 submitted, weekly status reports, slip handling</li></ul>
+<h3>Landing zone as code (F2, 9 of 15)</h3>
+<ul><li>Pre-flight: all 13 Appendix B questions answered; service availability and SCP checks</li><li>CDK app, customer-managed KMS key and logging, budget alert (450 USD a month), tested teardown script</li><li>Baseline contract published as SSM parameters; GitHub Actions CI in both repositories; OIDC issuer and subject verified</li></ul>
+<h3>Private connectivity (F3, 3 of 8)</h3>
+<ul><li>Workload VPC with an isolated DMS subnet: only that subnet routes to the VPN</li><li>Site-to-site VPN with Mitsui's IKE and IPsec values; Palo Alto config generator</li><li>PrivateLink endpoints for Bedrock, Athena, logs and Secrets Manager</li><li>DMS egress narrowed to the SQL Server host 172.18.1.245 on TCP 1433, matching the InfoSec condition</li></ul>
+</div>
+<div>
+<h3>Daily data copy (F4, 5 of 13)</h3>
+<ul><li>DMS staging bucket, source secrets and full-load configs, encrypted with the KMS key</li><li>DMS table mappings generated from the approved list</li><li>Sandbox SQL Server databases for testing</li><li>Load from staging into S3 Tables with lowercase names and a source-to-target name map</li><li>Row-count check after every load (sandbox run pending)</li></ul>
+<h3>Approvals and decisions</h3>
+<ul><li>InfoSec review Q1 to Q12 approved Dec 3 by Matt Schiefelbein and Noah Jackson</li><li>Model: Claude Opus 5.5 default, Sonnet 5.5 for comparison, US profile only</li><li>SCP changed by Mitsui on Dec 2 to allow POC services in us-east-1</li><li>Deployment through GitHub Actions with OIDC (no long-lived keys)</li></ul>
+<h3>Quality bar</h3>
+<p>Every change passes one validator: format, lint, type check, tests with at least 80% coverage, and <code>cdk synth</code>. Latest runs: Code repository 1,148 tests at 95% line coverage; Infrastructure 837 tests.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band sec" id="criteria"><div class="wrap">
+<h2>7. Acceptance criteria: two are on track by design, and the unattended load is the most at risk</h2>
+<table class="stack"><thead><tr><th>Criterion (SOW)</th><th>Outlook</th><th>What it depends on</th></tr></thead><tbody>
+<tr><td>80% of about 30 questions correct, judged by Mitsui SMEs</td><td><span class="pill p-car">At risk</span></td><td>SME session, descriptions and question set by Dec 10; the Bedrock quota for tuning</td></tr>
+<tr><td>Every write refused by AgentCore Policy and Lake Formation; no network path to on-prem databases</td><td><span class="pill p-ok">On track by design</span></td><td>Policy is SELECT-only, Lake Formation refuses writes, and only the DMS subnet routes to the VPN. Proven once deployed.</td></tr>
+<tr><td>Out-of-group users cannot see restricted tables or the masked column, in any client</td><td><span class="pill p-pru">Needs inputs</span></td><td>Entra groups and test users, the masked column, the identity-mode decision</td></tr>
+<tr><td>Every pilot question traces to a named user, the SQL and the row count</td><td><span class="pill p-ok">On track by design</span></td><td>Logging approved (Q9); the user is logged at the application layer even with the group fallback</td></tr>
+<tr><td>Typical Teams answer within 60 seconds</td><td><span class="pill p-pru">Needs inputs</span></td><td>Bedrock quota, Teams approval and Azure Bot; per-question timeout is 55 s</td></tr>
+<tr><td>Daily load of all three databases runs without intervention for the final two weeks</td><td><span class="pill p-car">Most at risk</span></td><td>Table list, logins, VPN, SDEDBPROD and load window, all before about Dec 8</td></tr>
+<tr><td>IT/PMO list, describe, sample and SELECT from Claude Code or Desktop under their own sign-in</td><td><span class="pill p-pru">Needs inputs</span></td><td>WDA-Clients app, Conditional Access review, Desktop user list</td></tr>
+<tr><td>At handover: no landing zone drift, controls compliant, POC account enrolled</td><td><span class="pill p-pru">Needs Mitsui export</span></td><td>Mitsui owns the landing zone; CapNexus has no management-account role, so Mitsui supplies the console export</td></tr>
+</tbody></table>
+</div></section>
+
+<section class="band sec" id="arch"><div class="wrap">
+<h2>8. Architecture: one-way data in, read-only questions out, identity carried end to end</h2>
+<div class="route">
+<div class="zone"><h4>Mitsui data center</h4><ul><li>MEPWELL: well hub and crosswalk</li><li>SDEDBPROD: ArcGIS geodatabase</li><li>MEPS_ARIES: economics and reserves</li><li>Palo Alto PA-1410, one SQL Server 172.18.1.245:1433</li></ul></div>
+<div class="zone"><h4>Private link</h4><ul><li>IPsec VPN: IKEv2, AES-256-GCM, SHA2-384, DH group 20</li><li>Only the DMS subnet routes to on-prem</li><li>DMS Serverless daily full load, read-only login</li></ul></div>
+<div class="zone"><h4>Governed lake</h4><ul><li>S3 staging, then S3 Tables (approved tables only)</li><li>Row-count check and alarms</li><li>Glue catalog with SME descriptions</li><li>Lake Formation: group grants and masking</li><li>Athena with a 10 GB scan cap</li></ul></div>
+<div class="zone"><h4>AI and tools</h4><ul><li>4 tools as Lambdas: list_tables, describe_columns, sample_rows, run_select</li><li>AgentCore Gateway (JWT) and Policy (SELECT only)</li><li>AgentCore Runtime: Claude on Bedrock with Guardrails</li><li>Observability, CloudTrail, invocation logs</li></ul></div>
+<div class="zone"><h4>People</h4><ul><li>Teams pilot channel through Azure Bot, behind API Gateway and WAF</li><li>Claude Code via Bedrock</li><li>Claude Desktop on the Mitsui Team plan</li><li>Entra ID to Identity Center (SAML and SCIM)</li></ul></div>
+</div>
+<p class="meta">The full diagram is adr/WDA-POC-Architecture.drawio, and the step-by-step flow (D1 to D8, Q1 to Q9) is adr/WDA-POC-Data-Workflow.md. The arrows show the data path: data moves left to right once a day, while questions travel right to left and never reach the on-prem databases.</p>
+</div></section>
+
+<section class="band sec" id="security"><div class="wrap">
+<h2>9. Security: InfoSec approved the design on Dec 3, with conditions we must show we meet</h2>
+<p class="sub">Matt Schiefelbein approves every security question by email, with Noah Jackson or Sean as backups. Turnaround is about 5 business days. Any design change (new tables, Region, model provider, internet-facing endpoint, higher row limits) needs a new approval first.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Q</th><th>Approved</th><th>Condition we must evidence</th></tr></thead><tbody>
+<tr><td>Q3, Q4</td><td>Site-to-site VPN</td><td>Firewall allows only the DMS subnet to TCP 1433; tunnel logs kept; VPN disabled at POC end unless kept</td></tr>
+<tr><td>Q5, Q8</td><td>Daily copy of every table on the list</td><td>Read-only login, password entered by Mitsui; nothing outside the list reaches the model; copy deleted within 30 days of POC end</td></tr>
+<tr><td>Q6</td><td>Classification</td><td>All three databases Internal; no confidential or sensitive data</td></tr>
+<tr><td>Q7</td><td>Claude on Bedrock</td><td>US inference profile only; Opus 5.5 default, Sonnet 5.5 for comparison; Fable 5.x not used; row limits stay</td></tr>
+<tr><td>Q9</td><td>Full logging</td><td>Invocation logs until 90 days after POC end, other logs for POC plus 1 year; readers through a named Entra group</td></tr>
+<tr><td>Q10</td><td>One internet-facing Teams bot endpoint</td><td>WAF managed rules and a rate limit; removed at POC end unless kept</td></tr>
+<tr><td>Q11</td><td>Claude Code and Claude Desktop</td><td>Managed laptops; Desktop only on the Mitsui Team plan, no personal accounts; tokens of 1 hour or less; MFA; per-user rate limit</td></tr>
+<tr><td>Q12</td><td>End of POC</td><td>Tear-down report listing each resource and date; with keep or pause, CapNexus access is removed at handover</td></tr>
+</tbody></table></div>
+<h3>Agreed tool limits, enforced by AgentCore Policy</h3>
+<table><thead><tr><th>Tool</th><th class="num">Rows</th><th class="num">Timeout</th><th>Other</th></tr></thead><tbody>
+<tr><td>list_tables</td><td class="num">200</td><td class="num">10 s</td><td>Only tables the user may see</td></tr>
+<tr><td>describe_columns</td><td class="num">300</td><td class="num">10 s</td><td></td></tr>
+<tr><td>sample_rows</td><td class="num">10, max 50</td><td class="num">10 s</td><td>Masked columns stay masked</td></tr>
+<tr><td>run_select</td><td class="num">1,000</td><td class="num">30 s</td><td>A single SELECT; no write keywords</td></tr>
+<tr><td>Whole question</td><td class="num"></td><td class="num">55 s</td><td>Headroom under the 60 s target</td></tr>
+</tbody></table>
+</div></section>
+
+<section class="band sec" id="cost"><div class="wrap">
+<h2>10. Cost: about 420 USD for the whole POC in the base case, well inside the 2,000 USD limit</h2>
+<p class="sub">AWS list prices in us-east-1, before credits. Volumes are assumptions until real usage replaces them in Week 5. The POC is AWS-funded.</p>
+<div class="cols">
+<div>
+<table><thead><tr><th>Monthly</th><th class="num">Low</th><th class="num">Base</th><th class="num">High</th></tr></thead><tbody>
+<tr><td>Bedrock Claude (Sonnet-class pricing)</td><td class="num">$56</td><td class="num">$191</td><td class="num">$653</td></tr>
+<tr><td>VPN and interface endpoints</td><td class="num">$58</td><td class="num">$65</td><td class="num">$109</td></tr>
+<tr><td>DMS Serverless</td><td class="num">$10</td><td class="num">$29</td><td class="num">$79</td></tr>
+<tr><td>Everything else</td><td class="num">$35</td><td class="num">$64</td><td class="num">$145</td></tr>
+<tr><td><b>Total per month</b></td><td class="num"><b>$161</b></td><td class="num"><b>$350</b></td><td class="num"><b>$986</b></td></tr>
+</tbody></table>
+<p class="meta">The line items add up to $159 (low) and $349 (base); the totals shown are the ones in the cost estimate.</p>
+</div>
+<div>
+<ul>
+<li><b>Whole POC:</b> about 161 to 1,282 USD, base about 420 USD.</li>
+<li><b>Model:</b> on the approved Opus 5.5, the Bedrock line is about 254 USD base and 871 USD high per month, twice Sonnet 5.5. Prompt caching lowers it.</li>
+<li><b>Guards:</b> 450 USD monthly budget alert; Athena 10 GB scan cap; single-AZ endpoints; DMS Serverless bills only while the load runs.</li>
+<li><b>If kept after the readout:</b> fixed lines continue at about 90 to 140 USD a month, plus the load and usage.</li>
+<li>The readout reports cost per question from actual usage, comparing Opus 5.5 with Sonnet 5.5.</li>
+</ul>
+</div>
+</div>
+</div></section>
+
+<section class="band sec" id="domain"><div class="wrap">
+<h2>11. Domain and technology points to have ready</h2>
+<div class="cols">
+<div>
+<h3>Well identifiers and the crosswalk</h3>
+<p>US wells are usually identified by API number: a 10-digit base, extended to 12 or 14 digits for sidetracks and completions. Each system stores identifiers differently, with or without dashes and at different lengths, and ARIES typically keys properties on its own property number. The MEPWELL crosswalk ties these together, so every cross-database question depends on it. Ask the SMEs which identifier is authoritative and how to treat wells with several completions.</p>
+<h3>SDEDBPROD: ArcGIS enterprise geodatabase</h3>
+<p>With versioned editing, edits sit in delta tables until the geodatabase is compressed or reconciled, so the base tables can be stale. The two fixes are a compress to state 0 before the load, or reading the versioned <code>_evw</code> views, which show the current version. Shape columns are copied as text only where DMS supports the type: feature attributes are in scope, maps and spatial analysis are not.</p>
+<h3>MEPS_ARIES: economics and reserves</h3>
+<p>Expect questions about reserves categories (proved developed producing, proved undeveloped and so on), production forecasts, working and net revenue interest, and economic results such as NPV. Answers depend on which case or scenario applies, so the question set should name the case, the as-of date and an agreed tolerance. The data reloads daily, so expected answers use a snapshot date.</p>
+<h3>Question set</h3>
+<p>About 30 questions: roughly 7 for each database and 9 that join across them. Around 10 are held back from tuning to check honest accuracy. Table and column descriptions drive SQL quality more than anything else, so SME time on descriptions pays off directly in the 80% score.</p>
+</div>
+<div>
+<h3>Technical points that may come up</h3>
+<ul>
+<li><b>Identity propagation:</b> identity-aware Athena workgroups don't support the Lambda and JDBC path, hence the group fallback with user-level logging (SOW Assumption 8).</li>
+<li><b>Bedrock quota:</b> model access is authorized and the account verification hold cleared Dec 4, but the token quotas are 0; only AWS can restore them.</li>
+<li><b>SQL Server for DMS:</b> needs SQL authentication (mixed mode), not Windows-only; TDE and column types are checked by the inventory scripts.</li>
+<li><b>Write safety, three layers:</b> a read-only source login, AgentCore Policy allowing a single SELECT, and Lake Formation refusing writes, plus no network route from the tools to on-prem.</li>
+<li><b>Prompt injection:</b> Bedrock Guardrails are attached, and the assistant can only call the four tools, so instructions hidden in data cannot reach anything else.</li>
+<li><b>Teams:</b> Azure Bot Service has to reach <code>/api/messages</code> over the internet, so that one endpoint is public, WAF-protected and checks the Bot Framework token; the tools stay private.</li>
+<li><b>Claude clients:</b> Entra has no dynamic client registration, so WDA-Clients is a pre-registered public client. Conditional Access can block loopback or device-code sign-in.</li>
+<li><b>Delivery:</b> code lives on Mitsui's GitHub Enterprise (MEPUSA.ghe.com) and deploys through GitHub Actions with OIDC, because CodePipeline support for data-residency GHE is unverified.</li>
+<li><b>Control Tower:</b> SOW Assumption 4 expected no landing zone, but Mitsui already had one, so landing-zone work became verification. The POC account is 166390307071.</li>
+</ul>
+</div>
+</div>
+</div></section>
+
+<section class="band sec" id="qa"><div class="wrap">
+<h2>12. Likely questions from Mitsui, and what the next phase could cover</h2>
+<div class="cols">
+<div>
+<details class="qa"><summary>Are we still on schedule for Dec 24?</summary><p>The CapNexus build is on plan. The dates for the daily load, the pilot and the readout now depend on items 1 to 6 in section 2. If they close by about Dec 8 we hold the dates; each day later moves them a day, as the SOW provides.</p></details>
+<details class="qa"><summary>Why is nothing deployed yet?</summary><p>On purpose. Deploying the VPN, endpoints and DMS before the table list, logins and change window are ready would bill Mitsui for idle resources. The code is merged and tested, so deployment takes hours once the inputs land.</p></details>
+<details class="qa"><summary>Does our data go to Anthropic or train a model?</summary><p>The assistant calls Claude through Amazon Bedrock in Mitsui's own AWS account, US Regions only. AWS states that Bedrock does not use prompts or results to train models and does not share them with model providers. For Claude Desktop, results go into Mitsui's Claude Team plan, which InfoSec approved under Q11.</p></details>
+<details class="qa"><summary>Can the assistant change or delete our data?</summary><p>No. The source login is read-only, the tools allow only a single SELECT, Lake Formation refuses writes, and the AI side has no network route to the source databases. The write tests prove each layer.</p></details>
+<details class="qa"><summary>Will each person's own permissions apply?</summary><p>Yes, by Entra group: users outside a group cannot see its tables or the masked column, in any client. Each question is logged against the named person. Carrying the individual identity into Athena is being tested; if it can't be proven, the SOW's group-based fallback applies.</p></details>
+<details class="qa"><summary>How accurate will it be?</summary><p>The target is 80% of the frozen question set, judged by your SMEs, with held-back questions to keep the score honest. Good table descriptions from SMEs matter most. We also run the set on Sonnet 5.5 to see whether the cheaper model meets the bar.</p></details>
+<details class="qa"><summary>What does it cost to keep running?</summary><p>About 350 USD a month at pilot volume (base case), of which about 90 to 140 USD is fixed. Pausing stops the daily load; tearing down deletes everything within 30 days, with a report.</p></details>
+<details class="qa"><summary>Can we add Quorum, more databases or Oracle now?</summary><p>They are out of scope for this POC and are listed for the next phase. Adding them now would need a security approval (about 5 business days) and Change Control, and would put the acceptance dates at risk.</p></details>
+</div>
+<div>
+<h3>Next phase themes, to be shaped by the pilot results</h3>
+<ul>
+<li><b>More data:</b> more databases beyond the three, QLS/LIS, accounting and cost data, Oracle sources</li>
+<li><b>Application tools:</b> API tools such as Quorum next to the data tools</li>
+<li><b>Fresher data:</b> change data capture instead of a daily full load</li>
+<li><b>Production hardening:</b> high availability, multi-AZ endpoints, recovery, wider rollout and support</li>
+<li><b>Geospatial:</b> ArcGIS integration and map answers</li>
+<li><b>Evaluation and observability:</b> a standing evaluation suite and GenAI traces on the CloudWatch dashboard</li>
+<li><b>Platform:</b> AWS Agent Registry and Microsoft Fabric integration</li>
+</ul>
+<p class="meta">The readout (D10) gives the recommendation with measured accuracy, latency and cost per question.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band internal" id="internal"><div class="wrap">
+<span class="tag">Internal: CapNexus only. Do not share.</span>
+<h2>13. Internal notes: positioning, candid answers and our own open items</h2>
+<div class="cols">
+<div>
+<h3>What we want from this meeting</h3>
+<ul>
+<li>Get the slips on record with dates and causes now, not at the Dec 11 hard target. The SOW (Assumption 8) protects us only if each slip is logged.</li>
+<li>Get Noah's written acceptance of the identity fallback, ideally in the meeting follow-up email.</li>
+<li>Get one named Mitsui owner and date for each of asks 1 to 6. Offer to draft the AWS quota request for Noah.</li>
+<li>Line up the next phase. Tony's direction: secure enough to avoid data leakage and parent-company compliance issues, but not full end-to-end auditability; and <b>show evaluation and observability</b> (traces, GenAI observability dashboard, how decisions are made). Then a second SOW for more databases and productionization.</li>
+</ul>
+<h3>Slip causes to log (Mitsui-side)</h3>
+<ul>
+<li>SCP denied every POC service in us-east-1 until Dec 2 (found Nov 30)</li>
+<li>Bedrock account verification hold Dec 2 to 4; quota still 0 (I-17)</li>
+<li>Table list (Nov 27), logins (Nov 20) and SDEDBPROD decision (Nov 23) overdue</li>
+<li>Entra sessions of Nov 24 and 30 not held; Teams approval missed Nov 30</li>
+<li>InfoSec approval arrived Dec 3, against the plan's Week 1</li>
+</ul>
+<h3>Watch-outs</h3>
+<ul>
+<li>Don't promise per-user identity in Athena (R-02). Promise group permissions plus a named-user audit trail.</li>
+<li>Don't promise Dec 24 unconditionally. Tie it to the ask dates.</li>
+<li>Don't accept new tables or higher limits casually: each needs Matt's approval (about 5 days) and can break the Dec 14 freeze (R-06).</li>
+<li>Spend limit over the holidays (R-05): if it is hit, Bedrock, Lambda and the load stop in the unattended window.</li>
+<li>R-01: six weeks from Nov 11 ends about Dec 23, while the project plan runs testing to Dec 30. Settle it under option B or in writing.</li>
+<li>The fee is fully discounted, so a slip costs CapNexus resource time with no billing offset. Prefer a re-baseline over a long tail.</li>
+<li>If asked: CapNexusDeploymentRole has no external ID or MFA, which Mitsui accepted for the POC (D-14).</li>
+</ul>
+</div>
+<div>
+<h3>Candid answers if pressed</h3>
+<details class="qa"><summary>"Nothing is deployed after three weeks?"</summary><p>True. The SCP blocked us-east-1 until Dec 2, and InfoSec approval came on Dec 3. Since then we held deployment on purpose (Soma, Dec 3) to avoid idle charges. Show the merged PRs and test counts. A repeat <code>cdk diff</code> from the merged commit is pending (Venkat) before the first deploy.</p></details>
+<details class="qa"><summary>"Is Week 4 realistic?"</summary><p>Only partly. F9 to F14 are not yet split into stories, the Bedrock quota is 0, and Entra and Teams are open. Plan B: prove F8 and F9 in a sandbox, if one exists, then promote.</p></details>
+<details class="qa"><summary>"Are the 'ready' stories really ready?"</summary><p>Mostly. F04-S11, F04-S12 and F05-S06 are labelled ready but have open dependencies and blocked predecessors. That makes 20 ready a slight overstatement; say "about 17 buildable now".</p></details>
+<h3>Needs attention (from the F9 to F14 story work, Dec 5)</h3>
+<table class="stack"><thead><tr><th>Item</th><th>Action</th><th>Owner</th></tr></thead><tbody>
+<tr><td><b>Gateway group rule vs Teams.</b> InfoSec Q11 limits the Gateway to <code>sg-wda-itpmo-tools</code> members, but Teams questions also reach the Gateway through the assistant. Applied as written, the rule blocks pilot users in Teams.</td><td>Confirm with Matt Schiefelbein that the rule applies to the Claude client entry point only (F11-S01 proposes a separate entry point), or that the Teams groups are added. Needed before F08-S03 and F11-S01 are built.</td><td>Soma</td></tr>
+<tr><td><b>DEP-19 Teams approval</b> missed its SOW date (Nov 30) but is still <code>open</code> in the dependency register.</td><td>Record it as <code>slipped</code> with slip date and cause (SOW Assumption 8, F01-S06); raise it in the meeting.</td><td>Soma, Mike</td></tr>
+<tr><td><b>RAID I-14</b> (Code repository delivery path) is still <code>open</code>. RAID D-19 decided GitHub Actions OIDC on Dec 5; story F02-S16 builds it.</td><td>Close I-14 when F02-S16 is done.</td><td>Venkat, Soma</td></tr>
+<tr><td><b>Story analysis not run</b> on the 40 new stories (F9 to F14, F01-S07, F02-S16).</td><td>Run <code>run_story.py analyze</code> on each and resolve the low-confidence questions before anyone implements them.</td><td>Soma</td></tr>
+</tbody></table>
+<h3>Our own open items (before or right after the meeting)</h3>
+<table class="stack"><thead><tr><th>Item</th><th>Owner</th></tr></thead><tbody>
+<tr><td>Set <code>identity_mode: group_fallback</code> as the build default; run the F06-S06 spike</td><td>Soma</td></tr>
+<tr><td>F04-S06 decisions: accept <code>stopped</code> with FULL_LOAD_ONLY_FINISHED as success; source COUNT(*) option A, B or C; <code>database</code> column on load_runs</td><td>Soma</td></tr>
+<tr><td>Code repository delivery path (I-12, I-14): move to GitHub Actions OIDC and redefine BaselineReady</td><td>Venkat, Soma</td></tr>
+<tr><td>Update the harness steering for GitHub Actions OIDC (I-15) before F02-S09</td><td>Soma</td></tr>
+<tr><td>Write the F9 to F14 stories (F9 is due Dec 7)</td><td>Soma, Mike</td></tr>
+<tr><td>Update F02-S06, S07 and S09 to account 166390307071 (D-15); fix the ready labels</td><td>Soma, Mike</td></tr>
+<tr><td>Confirm whether a CapNexus sandbox account exists for integration tests</td><td>Soma</td></tr>
+<tr><td>Send Matt the condition-evidence email (Q3, Q4, Q5) and the masked-column proposal as one batch</td><td>Soma</td></tr>
+<tr><td>Replace the cost-estimate volumes with real usage in Week 5</td><td>Engagement Manager</td></tr>
+</tbody></table>
+<p class="meta">Delivery note: stories are built by the Kiro agent harness and reviewed and committed by engineers. Mention it as "an AI-assisted delivery process with human review" only if it helps the next-phase story.</p>
+</div>
+</div>
+</div></section>
+</main>
+
+<footer class="band sec"><div class="wrap">
+Sources: SOW Mitsui.CapNexus.SOW2026001 (signed Nov 9, 2026), user-stories/WDA-POC-Feature-List.md, raid-log.md, dependencies/README.md, evidence/infosec/approval-2026-12-03.md, adr/WDA-POC-AWS-Run-Cost-Estimate.md, adr/model-selection-recommendation.md, adr/WDA-POC-Data-Workflow.md, task-list weeks 1 to 6, unblock plan of Dec 2, and the commit history of both code repositories. Figures are as of Dec 5, 2026.
+</div></footer>
+
+<script>
+{
+const F=[["F1","Mobilization and governance","D1",6,0,0],["F2","Landing zone as code","D2",9,0,6],["F3","Private connectivity","D2",3,0,5],["F4","Daily data copy","D3",5,4,4],["F5","Data catalog","D3",0,5,1],["F6","Identity federation","D4",0,3,6],["F7","Access control and masking","D4",0,4,3],["F8","MCP tool layer","D5",0,4,2],["F9","Assistant on AgentCore","D6",-1],["F10","Teams channel bot","D6",-1],["F11","Claude Code and Desktop","D7",-1],["F12","Audit and monitoring","D8",-1],["F13","Evaluation and pilot","D9",-1],["F14","Readout and handover","D10, D11",-1]];
+const max=15;
+const log=document.getElementById('log');
+log.innerHTML=F.map(f=>{
+const [id,nm,d,dn,rd,bl]=f;
+const lab='<div class="nm">'+id+' '+nm+'<small>'+d+'</small></div>';
+if(dn<0)return lab+'<div class="trk"><i class="n" title="Not yet split into stories"></i></div><div class="ct">not split</div>';
+const tot=dn+rd+bl,w=x=>(x/max*100).toFixed(1)+'%';
+return lab+'<div class="trk" role="img" aria-label="'+dn+' done, '+rd+' ready, '+bl+' blocked"><i class="d" style="width:'+w(dn)+'"></i><i class="y" style="width:'+w(rd)+'"></i><i class="b" style="width:'+w(bl)+'"></i></div><div class="ct">'+dn+' of '+tot+' done</div>';
+}).join('');
+const b=document.getElementById('tgl');
+const set=on=>{document.body.classList.toggle('present',on);b.setAttribute('aria-pressed',on);b.textContent=on?'Show internal notes':'Hide internal notes';};
+let saved=false;try{saved=localStorage.getItem('wdaPresent')==='1'}catch(e){}
+set(saved);
+b.addEventListener('click',()=>{const on=!document.body.classList.contains('present');set(on);try{localStorage.setItem('wdaPresent',on?'1':'0')}catch(e){}});
+}
+</script>
+</body>
+</html>

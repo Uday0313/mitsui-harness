@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WDA POC Build Blockers and Unblock Plan</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600;7..72,700&display=swap" rel="stylesheet">
+<style>
+/* Same palette and type as WDA-POC-Client-Meeting-Brief.html: prussian for progress, carmine for blockers. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1217);--ink:light-dark(#10131a,#e7e9ee);--mute:light-dark(#545b68,#a2a9b6);--rule:light-dark(#d9dce2,#2a2f39);--pru:light-dark(#0b4f8a,#6fa8e6);--pru2:light-dark(#e3edf7,#1c3048);--car:light-dark(#c1121f,#ff7b7b);--car2:light-dark(#fbe3e5,#3a1a1e);--amb:light-dark(#8a5a00,#f0c060);--amb2:light-dark(#fbf0d9,#3a2e14);--panel:light-dark(#f3f5f8,#161a21);--ok:light-dark(#1d6b3a,#7fd19b)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Literata,Georgia,"Times New Roman",serif}
+.band{padding:clamp(24px,3.5vw,48px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.08;letter-spacing:-.02em;margin:6px 0 12px;font-weight:600}
+h2{font-size:clamp(22px,2.5vw,28px);line-height:1.15;margin:0 0 6px;font-weight:600}
+p{margin:0 0 12px;max-width:78ch}
+.meta{color:var(--mute);font-size:14px}
+.sub{color:var(--mute);margin-bottom:16px;max-width:85ch}
+a{color:var(--pru)}
+code{font-family:ui-monospace,Consolas,monospace;font-size:.88em;background:var(--panel);padding:1px 4px;border-radius:3px}
+nav{position:sticky;top:0;z-index:5;display:flex;gap:6px 18px;overflow-x:auto;border-block:1px solid var(--rule);padding:10px max(5vw,16px);background:var(--bg);font-size:15px;white-space:nowrap}
+nav a{text-decoration:none}
+section{border-top:1px solid var(--rule)}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:18px 0}
+.fig{background:var(--panel);border:1px solid var(--rule);padding:14px 16px}
+.fig b{display:block;font-size:34px;line-height:1;font-weight:600}
+.fig span{color:var(--mute);font-size:14px}
+.fig.bad b{color:var(--car)}.fig.good b{color:var(--ok)}.fig.mid b{color:var(--pru)}
+.tbl{overflow-x:auto;border:1px solid var(--rule)}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--rule)}
+th{background:var(--panel);font-weight:600;position:sticky;top:0}
+tbody tr:hover{background:var(--panel)}
+td.n{font-weight:600;color:var(--car)}
+.s{display:inline-block;font-size:12.5px;padding:2px 8px;border-radius:10px;white-space:nowrap;font-family:system-ui,sans-serif}
+.s.open{background:var(--car2);color:var(--car)}
+.s.prog{background:var(--amb2);color:var(--amb)}
+.s.done{background:var(--pru2);color:var(--pru)}
+.owner{white-space:nowrap;font-weight:600}
+.filter{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.filter button{font:inherit;font-size:14px;min-height:36px;padding:4px 12px;border:1px solid var(--rule);background:var(--bg);color:var(--ink);cursor:pointer}
+.filter button[aria-pressed=true]{border-color:var(--ink);background:var(--panel);font-weight:600}
+ul,ol{max-width:85ch;padding-left:22px}
+li{margin-bottom:6px}
+.note{background:var(--panel);border-left:3px solid var(--car);padding:10px 14px;margin:14px 0;max-width:85ch}
+footer{color:var(--mute);font-size:13px}
+@media print{nav,.filter{display:none}th{position:static}.band{padding:16px 0}}
+</style>
+</head>
+<body>
+
+<header class="band">
+<div class="wrap">
+<div class="meta">Mitsui E&amp;P USA &middot; Well Data Assistant POC (SOW Mitsui.CapNexus.SOW2026001) &middot; As of 2026-12-05 &middot; Soma Muniyappa, Solution Architect</div>
+<h1>WDA POC Build Blockers and Unblock Plan</h1>
+<p>Nothing is deployed to the POC account (166390307071) yet, and 27 of the 70 written stories cannot be finished however well they are written. They wait on Mitsui actions, values or approvals, on one AWS quota, and on three CapNexus decisions.</p>
+<div class="figs">
+<div class="fig good"><b>23</b><span>Stories done (F1 to F8)</span></div>
+<div class="fig mid"><b>20</b><span>Ready for the agent</span></div>
+<div class="fig bad"><b>27</b><span>Blocked</span></div>
+<div class="fig bad"><b>9</b><span>Critical-path blockers</span></div>
+<div class="fig"><b>0</b><span>Stories written for F9 to F14</span></div>
+</div>
+</div>
+</header>
+
+<nav aria-label="Sections">
+<a href="#summary">Summary</a><a href="#critical">Critical path</a><a href="#register">Register by owner</a><a href="#stories">Blocked stories</a><a href="#f9f14">F9 to F14</a><a href="#decisions">Decisions</a><a href="#schedule">Schedule impact</a>
+</nav>
+
+<main>
+<section id="summary" class="band"><div class="wrap">
+<h2>Summary</h2>
+<ul>
+<li>F04-S11, F04-S12 and F05-S06 show <code>ready</code>, but each waits on a blocked story, so in practice they are blocked too.</li>
+<li>F9 to F14 (D6 to D11) have no stories yet. Their live tests share the blockers below plus the items in <a href="#f9f14">Blockers for F9 to F14</a>.</li>
+<li>The first gate is the first baseline deploy (F02-S09). Every deployed-state story in both repositories waits on it.</li>
+</ul>
+<p class="meta">Sources: story front-matter, <code>user-stories/dependencies/README.md</code>, <code>user-stories/raid-log.md</code>, <code>task-list/unblock-plan-2026-12-02.md</code>, InfoSec approval of 2026-12-03 (<code>user-stories/evidence/infosec/approval-2026-12-03.md</code>).</p>
+</div></section>
+
+<section id="critical" class="band"><div class="wrap">
+<h2>Critical path</h2>
+<p class="sub">Nine blockers decide whether the POC can hold the Dec 14 to Dec 25 unattended-load window and the Dec 24 readout. They are ranked by how much work each one releases.</p>
+<div class="tbl"><table>
+<thead><tr><th>#</th><th>Blocker</th><th>Owner</th><th>Ask</th><th>Needed by</th><th>Releases</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td class="n">1</td><td>First baseline deploy (F02-S09)</td><td>Mitsui GHE admin, Noah Jackson, Soma</td><td>GHE repository admin creates the protected <code>poc</code> environment and <code>main</code> branch protection (DEP-25). Noah confirms the 2,000 USD spend limit and who can raise it over the holidays (DEP-26, R-05). Mitsui confirms 166390307071 is the POC account and sends the landing zone export (DEP-02, F02-S06/S07). Soma updates harness steering for GitHub Actions OIDC (I-15).</td><td>2026-12-08</td><td>Every deployed story in both repositories</td><td><span class="s prog">In progress</span></td></tr>
+<tr><td class="n">2</td><td>Code repository deploy path (I-14, I-12)</td><td>Soma, Venkat</td><td>Decide GitHub Actions OIDC for the Code repository and redefine the BaselineReady gate. No story covers it yet: add F02-S16.</td><td>2026-12-08</td><td>F04-S09, F05-S05, F07-S04, F08-S05, F08-S06, all of F9 to F12</td><td><span class="s open">Open</span></td></tr>
+<tr><td class="n">3</td><td>VPN live (DEP-07, DEP-04)</td><td>Matt Schiefelbein</td><td>Confirm the static IP and the DNS decision, give the change-request number and window, apply the Palo Alto config. CapNexus first emails how InfoSec Q3 and Q4 conditions are met.</td><td>2026-12-08</td><td>F03-S01, S05 to S07, F04-S09, F08-S05</td><td><span class="s prog">In progress</span></td></tr>
+<tr><td class="n">4</td><td>Source data for the first load (DEP-10, DEP-08, DEP-09, DEP-12, DEP-11)</td><td>Noah Jackson, DBAs</td><td>Signed approved table list (overdue since Nov 27). Inventory scripts A1, A3, A4 with mixed-mode and TDE status. Read-only logins created and passwords entered by Mitsui. Load window. SDEDBPROD approach and GIS admin.</td><td>2026-12-07</td><td>F04-S01, S09, S10, then S11 to S13, F05-S05</td><td><span class="s open">Open</span></td></tr>
+<tr><td class="n">5</td><td>Entra setup (DEP-14, D-04, DEP-29)</td><td>Matt Schiefelbein</td><td>Confirm P1 licence and UPN equals email. In one session: 7 security groups, WDA-API, WDA-TeamsBot and WDA-Clients with admin consent, tenant ID, issuer, audience, test users A, B and C, guest invitations.</td><td>2026-12-08</td><td>F06-S01 to S03, S05, S08, F07-S04, S06, F08-S06, F10, F11</td><td><span class="s open">Open</span></td></tr>
+<tr><td class="n">6</td><td>Bedrock quota is 0 (I-17)</td><td>Noah Jackson with the AWS account team</td><td>Ask AWS to restore the default cross-Region quotas for Opus 5.5 (L-A4430697) and Sonnet 5.5 (L-94A31E46) in us-east-1. Self-service requests are refused.</td><td>2026-12-09</td><td>F02-S08, F03-S08, F9 live tests, F13 evaluation</td><td><span class="s open">Open</span></td></tr>
+<tr><td class="n">7</td><td>Identity mode (DEP-27)</td><td>Soma, then Noah Jackson</td><td>Soma sets <code>group_fallback</code> as the default. Noah accepts the fallback in writing (was due Dec 4).</td><td>2026-12-07</td><td>F06-S07, design of F7, F8, F12</td><td><span class="s open">Open</span></td></tr>
+<tr><td class="n">8</td><td>Masked column (DEP-16)</td><td>Matt Schiefelbein, Noah Jackson</td><td>Matt approves the demonstration column by email. Noah signs the tables and Matt the groups (Appendix E3).</td><td>2026-12-07</td><td>F07-S03, F07-S04</td><td><span class="s prog">In progress</span></td></tr>
+<tr><td class="n">9</td><td>Teams bot home (DEP-18, DEP-19)</td><td>Noah Jackson</td><td>Name the Azure admin and subscription (bot creation was planned for Dec 3). Get Teams admin approval for one pilot channel (SOW date Nov 30, missed).</td><td>2026-12-08</td><td>All of F10</td><td><span class="s open">Open</span></td></tr>
+</tbody></table></div>
+</div></section>
+
+<section id="register" class="band"><div class="wrap">
+<h2>Blocker register by owner</h2>
+<p class="sub">Every open item that stops a build or a test, one row each, by owner. IDs match the dependency register (DEP) and RAID log (R, I, D).</p>
+<div class="filter" role="group" aria-label="Filter by owner">
+<button type="button" data-o="all" aria-pressed="true">All</button>
+<button type="button" data-o="Noah Jackson" aria-pressed="false">Noah Jackson</button>
+<button type="button" data-o="Matt Schiefelbein" aria-pressed="false">Matt Schiefelbein</button>
+<button type="button" data-o="Mitsui DBAs" aria-pressed="false">Mitsui DBAs</button>
+<button type="button" data-o="Mitsui GHE admin" aria-pressed="false">Mitsui GHE admin</button>
+<button type="button" data-o="AWS account team" aria-pressed="false">AWS account team</button>
+<button type="button" data-o="CapNexus" aria-pressed="false">CapNexus</button>
+</div>
+<div class="tbl"><table id="reg">
+<thead><tr><th>Owner</th><th>ID</th><th>What is needed</th><th>Needed by</th><th>Blocks</th><th>Status</th></tr></thead>
+<tbody>
+<tr data-o="Noah Jackson"><td class="owner">Noah Jackson</td><td>DEP-02</td><td>Written answers on the management account, landing zone export, confirm 166390307071 is the POC account</td><td>Dec 8</td><td>F02-S06, S07, S10, S11, then F02-S09</td><td><span class="s prog">In progress</span></td></tr>
+<tr data-o="Noah Jackson"><td class="owner">Noah Jackson</td><td>DEP-26</td><td>Confirm the spend limit is raised to 2,000 USD and name who raises it over the holidays (R-05)</td><td>Dec 8</td><td>F02-S09, unattended window</td><td><span class="s prog">In progress</span></td></tr>
+<tr data-o="Noah Jackson"><td class="owner">Noah Jackson</td><td>DEP-10</td><td>Sign the approved table list (overdue since Nov 27)</td><td>Dec 7</td><td>F04-S01, S09, F05-S05, F7 matrix</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="Noah Jackson"><td class="owner">Noah Jackson</td><td>DEP-11</td><td>Pick the SDEDBPROD approach (state 0 or <code>_evw</code> views) and name the GIS admin (D-01)</td><td>Dec 7</td><td>F04-S10</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="Noah Jackson"><td class="owner">Noah Jackson</td><td>DEP-12</td><td>Daily load window and blackouts (D-02)</td><td>Dec 7</td><td>F04-S11, S13</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="Noah Jackson"><td class="owner">Noah Jackson</td><td>DEP-04</td><td>Change-freeze calendar; confirm no source or VPN change Dec 14 to Dec 25</td><td>Dec 11</td><td>F03-S01, F04-S13</td><td><span class="s prog">In progress</span></td></tr>
+<tr data-o="Noah Jackson"><td class="owner">Noah Jackson</td><td>DEP-27</td><td>Accept the identity-propagation fallback in writing</td><td>Dec 7</td><td>F06-S07</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="Noah Jackson"><td class="owner">Noah Jackson</td><td>DEP-13</td><td>SME data-model session, join keys and crosswalk rules</td><td>Dec 8</td><td>F05-S02, F9 prompts</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="Noah Jackson"><td class="owner">Noah Jackson</td><td>DEP-17</td><td>SME table and column descriptions</td><td>Dec 10</td><td>F05-S05, S06</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="Noah Jackson"><td class="owner">Noah Jackson</td><td>DEP-21</td><td>Question set of about 30, expected answers, tolerance, frozen with about 10 held back</td><td>Dec 10</td><td>F9 tuning, F13</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="Noah Jackson"><td class="owner">Noah Jackson</td><td>DEP-22</td><td>About 15 pilot users and a pilot lead</td><td>Dec 7</td><td>F10-S05, F13 pilot</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="Noah Jackson"><td class="owner">Noah Jackson</td><td>DEP-18</td><td>Name the Azure admin and subscription for the bot</td><td>Dec 8</td><td>All of F10</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="Noah Jackson"><td class="owner">Noah Jackson</td><td>DEP-19</td><td>Teams admin approval for one pilot channel (missed Nov 30)</td><td>Dec 8</td><td>F10 install</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="Noah Jackson"><td class="owner">Noah Jackson</td><td>DEP-20</td><td>Named Claude Desktop users and IT/PMO device readiness</td><td>Dec 9</td><td>F11</td><td><span class="s prog">In progress</span></td></tr>
+<tr data-o="Noah Jackson"><td class="owner">Noah Jackson</td><td>D-03</td><td>Accept the Dec 24 export plus a next-business-day check of the Dec 25 load</td><td>Dec 11</td><td>F04-S13, F13</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="Noah Jackson"><td class="owner">Noah Jackson</td><td>I-03</td><td>Written agreement to open the pilot on Dec 14 (SOW says Week 6)</td><td>Dec 11</td><td>F13 pilot</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="Noah Jackson"><td class="owner">Noah Jackson</td><td>DEP-28</td><td>Handover recipients, readout attendees, keep, pause or tear-down decision</td><td>Dec 14</td><td>F14</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="Noah Jackson"><td class="owner">Noah Jackson</td><td>DEP-23</td><td>A Mitsui verifier for each acceptance criterion</td><td>Dec 21</td><td>F13 sign-off</td><td><span class="s prog">In progress</span></td></tr>
+<tr data-o="Noah Jackson"><td class="owner">Noah Jackson</td><td>R-01</td><td>Agree the end date: six weeks from Nov 11 ends about Dec 23, testing runs to Dec 30</td><td>Dec 11</td><td>Readout, review clock</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="Matt Schiefelbein"><td class="owner">Matt Schiefelbein</td><td>DEP-07</td><td>Static IP, DNS decision, apply the Palo Alto config</td><td>Dec 8</td><td>F03-S05 to S07</td><td><span class="s prog">In progress</span></td></tr>
+<tr data-o="Matt Schiefelbein"><td class="owner">Matt Schiefelbein</td><td>DEP-04</td><td>VPN change-request number and change window</td><td>Dec 8</td><td>F03-S01, S05</td><td><span class="s prog">In progress</span></td></tr>
+<tr data-o="Matt Schiefelbein"><td class="owner">Matt Schiefelbein</td><td>DEP-14, D-04</td><td>P1 licence, UPN equals email, groups, three app registrations, tenant values, test users A, B, C</td><td>Dec 8</td><td>F06, F07-S04, S06, F08-S06, F10, F11</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="Matt Schiefelbein"><td class="owner">Matt Schiefelbein</td><td>DEP-16</td><td>Approve the demonstration masked column by email; sign the groups</td><td>Dec 7</td><td>F07-S03, S04</td><td><span class="s prog">In progress</span></td></tr>
+<tr data-o="Matt Schiefelbein"><td class="owner">Matt Schiefelbein</td><td>DEP-15</td><td>Conditional Access policy list</td><td>Dec 9</td><td>F06-S08, F11-S03</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="Matt Schiefelbein"><td class="owner">Matt Schiefelbein</td><td>DEP-24</td><td>Entra group for log readers (the answer gave a mail address)</td><td>Dec 9</td><td>F12 log access</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="Matt Schiefelbein"><td class="owner">Matt Schiefelbein</td><td>DEP-29</td><td>Entra guest invitations for CapNexus engineers</td><td>Dec 8</td><td>F06-S03</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="Mitsui DBAs"><td class="owner">Mitsui DBAs</td><td>DEP-08</td><td>Run inventory scripts A1, A3, A4; report mixed-mode authentication and TDE</td><td>Dec 7</td><td>F04-S01</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="Mitsui DBAs"><td class="owner">Mitsui DBAs</td><td>DEP-09</td><td>Create <code>dms_wda_ro</code> logins in each database; Mitsui enters the passwords in Secrets Manager</td><td>Dec 7</td><td>F04-S09</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="Mitsui GHE admin"><td class="owner">Mitsui GHE admin</td><td>DEP-25</td><td>Protected <code>poc</code> environment and <code>main</code> branch protection in both repositories</td><td>Dec 8</td><td>F02-S09, Code deploys</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="AWS account team"><td class="owner">AWS account team</td><td>I-17</td><td>Restore default Opus 5.5 and Sonnet 5.5 quotas in us-east-1; enough for 15 concurrent users</td><td>Dec 9</td><td>F02-S08, F03-S08, F9, F13</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="CapNexus"><td class="owner">Soma, Venkat</td><td>I-14</td><td>Code repository deploy path (GitHub Actions OIDC) and story F02-S16</td><td>Dec 8</td><td>Every Code deploy</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="CapNexus"><td class="owner">Soma</td><td>I-15</td><td>Steering update for GitHub Actions OIDC through harness maintenance</td><td>Dec 8</td><td>F02-S09</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="CapNexus"><td class="owner">Soma</td><td>DEP-27</td><td>Set <code>identity_mode: group_fallback</code> and send Noah the fallback text</td><td>Dec 7</td><td>F06-S07, F7, F8, F12</td><td><span class="s open">Open</span></td></tr>
+<tr data-o="CapNexus"><td class="owner">Soma</td><td>Q2</td><td>Email Matt how each InfoSec condition is met before its gate (VPN, login, bot endpoint, client access)</td><td>Before each gate</td><td>F03-S05, F04-S09, F10, F11</td><td><span class="s open">Open</span></td></tr>
+</tbody></table></div>
+</div></section>
+
+<section id="stories" class="band"><div class="wrap">
+<h2>Blocked stories in F2 to F8</h2>
+<p class="sub">Each of the 27 blocked stories, with the dependency that blocks it, the stories it waits on, and the human step that closes it. From the story front-matter, Dec 5.</p>
+<div class="tbl"><table>
+<thead><tr><th>Story</th><th>Blocked by</th><th>Waits on stories</th><th>Human step that releases it</th></tr></thead>
+<tbody>
+<tr><td>F02-S06 Control Tower landing zone (verify)</td><td>DEP-02</td><td>F02-S01</td><td>Mitsui sends the landing zone export</td></tr>
+<tr><td>F02-S07 POC account and Identity Center (verify)</td><td>DEP-02</td><td>F02-S06</td><td>Mitsui confirms 166390307071 is the POC account</td></tr>
+<tr><td>F02-S08 Bedrock Claude access</td><td>DEP-06, I-17</td><td>F02-S06, S07</td><td>AWS restores the model quota</td></tr>
+<tr><td>F02-S09 Pipeline deploy and budget test</td><td>DEP-25, DEP-26</td><td>F02-S02, S03, S04, S07</td><td>GHE admin creates <code>poc</code> environment; billing contact confirms the test alert</td></tr>
+<tr><td>F02-S10 Remove cross-account role</td><td>DEP-02</td><td>F02-S06, S07</td><td>Mitsui confirms role state and CloudTrail review</td></tr>
+<tr><td>F02-S11 Control Tower evidence exports</td><td>DEP-02</td><td>F02-S06, S07, S10</td><td>Exports on Dec 17 and Dec 23</td></tr>
+<tr><td>F03-S01 Network values and change tickets</td><td>DEP-07, DEP-04</td><td>F01-S01</td><td>Matt completes the Appendix C sheet and gives the CR number</td></tr>
+<tr><td>F03-S05 Deploy network, send Palo Alto config</td><td>DEP-07, DEP-05</td><td>F03-S01 to S04</td><td>CapNexus confirms InfoSec VPN conditions; Matt applies the config</td></tr>
+<tr><td>F03-S06 Validate tunnels and TCP reachability</td><td>DEP-07</td><td>F03-S05</td><td>Matt confirms the Palo Alto side</td></tr>
+<tr><td>F03-S07 No-path proof and evidence</td><td>DEP-07</td><td>F03-S06</td><td>Matt sends the firewall rule export</td></tr>
+<tr><td>F03-S08 Bedrock over PrivateLink</td><td>DEP-06, I-17</td><td>F03-S05, F02-S08</td><td>AWS restores the model quota</td></tr>
+<tr><td>F04-S01 Approved table list</td><td>DEP-08, DEP-10</td><td>F01-S01</td><td>DBAs return A1, A3, A4; Noah signs the list</td></tr>
+<tr><td>F04-S09 Connect sources and first loads</td><td>DEP-05, DEP-07, DEP-08, DEP-09</td><td>F04-S01 to S03, S05, S06</td><td>Mitsui enters SQL passwords; DBAs confirm the login is not privileged</td></tr>
+<tr><td>F04-S10 SDEDBPROD currency and geometry</td><td>DEP-11</td><td>F04-S03</td><td>Noah decides the approach; GIS admin makes a test edit</td></tr>
+<tr><td>F04-S13 Unattended window and evidence</td><td>DEP-04, DEP-12</td><td>F04-S12</td><td>DBAs and network confirm no changes Dec 14 to Dec 25</td></tr>
+<tr><td>F05-S05 First catalog load in POC</td><td>DEP-10, DEP-17</td><td>F04-S09, F05-S02, S03</td><td>Noah signs the table list</td></tr>
+<tr><td>F06-S01 Entra federation prerequisites</td><td>DEP-14</td><td>none</td><td>Matt confirms P1 and UPN; Entra session 1</td></tr>
+<tr><td>F06-S02 Entra groups and app registrations</td><td>DEP-14</td><td>F06-S01</td><td>Matt creates groups and apps with admin consent</td></tr>
+<tr><td>F06-S03 Identity Center SAML and SCIM switch</td><td>DEP-02, DEP-14, DEP-29</td><td>F06-S02</td><td>One switch session with the Entra admin</td></tr>
+<tr><td>F06-S05 Trusted token issuer, Mitsui tenant</td><td>DEP-14</td><td>F06-S02 to S04</td><td>A Mitsui test user signs in for a WDA-API token</td></tr>
+<tr><td>F06-S07 Identity propagation decision</td><td>DEP-27, DEP-14</td><td>F06-S05, S06</td><td>Soma decides the mode; Noah accepts the fallback</td></tr>
+<tr><td>F06-S08 Conditional Access review</td><td>DEP-15</td><td>F06-S02</td><td>Matt sends the policy list; managed-laptop sign-in test</td></tr>
+<tr><td>F07-S03 Access matrix sign-off</td><td>DEP-16</td><td>none</td><td>Matt approves the masked column; Noah and Matt sign</td></tr>
+<tr><td>F07-S04 Apply access matrix in POC</td><td>DEP-14, DEP-16</td><td>F07-S01, S02, F06-S03</td><td>Deployment approved</td></tr>
+<tr><td>F07-S06 Test users and first permission test</td><td>DEP-14</td><td>F07-S04, S05, F06-S03</td><td>Matt creates users A, B, C; each signs in</td></tr>
+<tr><td>F08-S05 Tool network isolation</td><td>DEP-07</td><td>F08-S02</td><td>Deployment approved</td></tr>
+<tr><td>F08-S06 Gateway POC deployment</td><td>DEP-06, DEP-14</td><td>F08-S03 to S05, F06-S05, F07-S04</td><td>User A signs in for the test</td></tr>
+</tbody></table></div>
+<p class="note">Also blocked in practice, though labelled <code>ready</code>: F04-S11 and F04-S12 (wait on F04-S09) and F05-S06 (waits on F05-S05).</p>
+</div></section>
+
+<section id="f9f14" class="band"><div class="wrap">
+<h2>Blockers for F9 to F14</h2>
+<p class="sub">F9 to F14 code can be written and tested in sandbox now. Their deployment and acceptance tests cannot pass until these items close, on top of the F2 to F8 chain above.</p>
+<div class="tbl"><table>
+<thead><tr><th>Feature</th><th>Due</th><th>Blockers beyond the F2 to F8 chain</th><th>Owner</th></tr></thead>
+<tbody>
+<tr><td>F9 Assistant on AgentCore Runtime (D6)</td><td>Dec 7</td><td>I-17 model quota; quota for 15 concurrent users; DEP-13 join rules; DEP-21 example questions; F08-S06 Gateway deployed</td><td>AWS account team, Noah Jackson</td></tr>
+<tr><td>F10 Teams bot (D6)</td><td>Dec 8</td><td>DEP-18 Azure subscription; DEP-19 Teams channel approval; WDA-TeamsBot app (DEP-14); DEP-22 pilot users; Q10 condition email before the public endpoint goes live</td><td>Noah Jackson, Matt Schiefelbein, Soma</td></tr>
+<tr><td>F11 Claude Code and Desktop (D7)</td><td>Dec 9</td><td>DEP-20 Desktop user list and device readiness; DEP-15 Conditional Access list; WDA-Clients app and <code>sg-wda-itpmo-tools</code> (DEP-14)</td><td>Noah Jackson, Matt Schiefelbein</td></tr>
+<tr><td>F12 Audit and monitoring (D8)</td><td>Dec 7 to 9</td><td>DEP-24 Entra group for log readers; DEP-27 decides where the user identity in audit records comes from</td><td>Matt Schiefelbein, Soma</td></tr>
+<tr><td>F13 Evaluation and pilot (D9)</td><td>Dec 14 to 24</td><td>DEP-21 frozen question set and SME scorers; DEP-22 pilot users; DEP-23 verifiers by Dec 21; I-03 earlier pilot start; D-03 Dec 25 load check</td><td>Noah Jackson</td></tr>
+<tr><td>F14 Readout and handover (D10, D11)</td><td>Dec 24</td><td>DEP-28 recipients, attendees and post-POC decision; R-01 end date</td><td>Noah Jackson</td></tr>
+</tbody></table></div>
+<p style="margin-top:14px"><b>Open questions</b></p>
+<ul>
+<li>The Week 4 plan delivers the core build to a "Mitsui test environment" on Dec 10. No such environment is defined. Is it the POC account?</li>
+<li>Who on the Mitsui Claude Team plan adds the Gateway as a custom connector for Claude Desktop?</li>
+</ul>
+</div></section>
+
+<section id="decisions" class="band"><div class="wrap">
+<h2>Decisions needed this week</h2>
+<p class="sub">Eight decisions free most of the blocked work. Each has a recommended default so it can close at the Dec 7 status call.</p>
+<div class="tbl"><table>
+<thead><tr><th>Decision</th><th>Owner</th><th>Recommended default</th><th>Needed by</th></tr></thead>
+<tbody>
+<tr><td>Identity mode (DEP-27)</td><td>Soma, accepted by Noah Jackson</td><td><code>group_fallback</code> now, <code>propagated</code> behind the switch; user logged at the application layer (SOW Assumption 8)</td><td>2026-12-07</td></tr>
+<tr><td>Code repository deploy path (I-14)</td><td>Soma, Venkat</td><td>GitHub Actions OIDC, as for the baseline (D-16), with BaselineReady checking the baseline workflow run</td><td>2026-12-08</td></tr>
+<tr><td>SDEDBPROD approach (D-01)</td><td>Noah Jackson</td><td>If undecided, load MEPWELL and MEPS_ARIES first and raise an alarm for SDEDBPROD (DEP-11 step 6)</td><td>2026-12-07</td></tr>
+<tr><td>Daily load window (D-02)</td><td>Noah Jackson, DBAs</td><td>1:00 to 4:00 AM Central unless the DBAs name a conflict</td><td>2026-12-07</td></tr>
+<tr><td>Demonstration masked column (DEP-16)</td><td>Matt Schiefelbein</td><td>The column CapNexus proposes from the inventory (all data is Internal, InfoSec Q6)</td><td>2026-12-07</td></tr>
+<tr><td>Meaning of the Dec 10 "Mitsui test environment"</td><td>Noah Jackson</td><td>The POC account 166390307071; no separate environment</td><td>2026-12-08</td></tr>
+<tr><td>Pilot start on Dec 14 (I-03)</td><td>Noah Jackson</td><td>Accept in writing</td><td>2026-12-11</td></tr>
+<tr><td>Dec 25 load evidence (D-03)</td><td>Noah Jackson</td><td>Accept the Dec 24 export plus a next-business-day check</td><td>2026-12-11</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section id="schedule" class="band"><div class="wrap">
+<h2>Schedule impact</h2>
+<p>If the first load does not land by about Mon Dec 7 to Tue Dec 8, the stable-load target of Fri Dec 11 is missed and the unattended window moves day for day (SOW Assumption 8).</p>
+<ul>
+<li>The first load needs blockers 1 to 4 closed: baseline deploy, Code deploy path, VPN and source data. None is closed on Dec 5.</li>
+<li>A slipped window collides with the load-pipeline freeze (Dec 14), the code freeze (Dec 18), the readout (Dec 24) and the end of the Period of Performance (about Dec 23, R-01).</li>
+<li>Week 4 (assistant Dec 7, Teams bot Dec 8, Claude clients Dec 9) needs the Gateway in the POC account and a model quota above 0. Expect live tests to slip to the week of Dec 14 unless I-17 and DEP-14 close by Dec 9.</li>
+</ul>
+<p><b>Recommended actions</b></p>
+<ol>
+<li>Walk this list with Noah Jackson and Matt Schiefelbein at the Mon Dec 7 status call and agree a date for each row.</li>
+<li>Log every Mitsui item past its date as <code>slipped</code>, with date and cause, through F01-S06.</li>
+<li>Ask Noah to name who on the Mitsui side approves deploys and raises the spend limit during Dec 14 to Dec 25.</li>
+<li>Keep building sandbox-testable stories (20 ready, plus F9 to F14 code) so deploys can follow straight away once blockers close.</li>
+</ol>
+</div></section>
+</main>
+
+<footer class="band"><div class="wrap">
+Snapshot of 2026-12-05. Live, editable version: <a href="https://claude.ai/artifact/C2Ag8wo9KNLCqhef4PeNYE">WDA POC Build Blockers and Unblock Plan (Claude doc)</a>. Status values follow the dependency register: Open, Requested, In progress, Resolved, Slipped.
+</div></footer>
+
+<script>
+document.querySelectorAll('.filter button').forEach(function(b){
+  b.addEventListener('click',function(){
+    var o=b.dataset.o;
+    document.querySelectorAll('.filter button').forEach(function(x){x.setAttribute('aria-pressed',x===b?'true':'false')});
+    document.querySelectorAll('#reg tbody tr').forEach(function(r){r.hidden=!(o==='all'||r.dataset.o===o)});
+  });
+});
+</script>
+</body>
+</html>
