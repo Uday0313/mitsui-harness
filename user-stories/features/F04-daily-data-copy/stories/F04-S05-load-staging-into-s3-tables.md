@@ -54,3 +54,4 @@ PR with passing integration tests and a sample of `wda_meta.name_map`.
 
 - 2026-11-19: created
 - 2026-12-03: done (submodule f5325f5)
+- 2026-12-07: Code PR #12 fixed the Athena target-table DROP. The `wda_meta.name_map` write retry is pending sandbox validation. [Athena finding](../../../../knowledge/F04-S05-athena-target-table-drop.md)

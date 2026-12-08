@@ -57,3 +57,4 @@ PR with passing tests and a state machine run graph from the sandbox.
 
 - 2026-11-19: created
 - 2026-12-07: done (submodule f2e2ad9)
+- 2026-12-08: Code PR #15 merged at `3592bcd`, reducing the plan Lambda bundle from 62.90 MiB to about 1.2 MiB. [Code PR #15](https://mepusa.ghe.com/MEPUSA/project-mep-AWS-Code/pull/15)
