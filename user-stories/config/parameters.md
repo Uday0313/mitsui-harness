@@ -50,6 +50,7 @@ Rules:
 | `test_users` | DEP-14 | `TBD (Entra UPNs for test users A, B, C)` | placeholder |
 | `access_matrix_file` | DEP-16 | `config/access-matrix.yaml` (Appendix E3) | placeholder |
 | `s3_tables_namespace` | none | `wda` (proposed default) | placeholder |
+| `tool_lambda_role_name` | DEP-27 | `wda-tool-lambda` (proposed default; the only principal the `wda-grp-*` trust policies allow, F07-S01 and F08-S02) | placeholder |
 | `geometry_lob_max_kb` | DEP-11 | `64` (unvalidated example DMS limited-LOB cap for shape columns; not evidence that source LOBs fit, validate before real loads) | placeholder |
 | `bedrock_model_id` | DEP-06 | Claude Opus 5.5 (default) and Claude Sonnet 5.5 (comparison), US cross-Region inference profile only; Claude Fable 5.x not used (InfoSec Q7, 2026-12-03). Exact profile IDs to be recorded once a Converse call succeeds (RAID I-16) | set |
 | `codeconnections_connection_arn` | DEP-25 | `TBD (connection to MEPUSA.ghe.com; not used by F02-S09 after RAID D-16; only for the existing F02-S12 Code pipeline, RAID I-12, I-14)` | placeholder |
