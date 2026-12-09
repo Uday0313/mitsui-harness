@@ -59,3 +59,4 @@ Workflow run log and role trust policy export in `user-stories/evidence/F02/depl
 ## Status log
 
 - 2026-12-05: created. Code delivery path decided as GitHub Actions with OIDC (RAID D-19). Closes the planning gap in I-14.
+- 2026-12-09: The service desk reported the requested Code repository changes complete. The Code environment's exact name, main-only deployment rule, required reviewers and protected-environment OIDC `sub` still need verification. The POC account check recorded under F02-S09 found no IAM OIDC provider. The Code workflow's role trust and required permissions remain open.
