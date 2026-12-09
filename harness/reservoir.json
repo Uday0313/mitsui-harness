@@ -7033,6 +7033,195 @@
       "user_story": "As a security reviewer, I want attack tests run against the assistant, so that I know its limits hold.",
       "validation_tier": "standard",
       "work_type": "acceptance-test"
+    },
+    "apply-aws-partner-network-tags-across-the-infra-and-code-rep": {
+      "id": "apply-aws-partner-network-tags-across-the-infra-and-code-rep",
+      "parent": null,
+      "text": "Repos: project-mep-AWS-Infrastructure and project-mep-AWS-Code. Use the APN tag key aws-apn-id-112712885429 in both repos. In Infra, apply the landing-zone value pc:5ug5ir291ahz9ttc8hz0cmmvf to the baseline KMS key, VPC, VPN, budget alert and deployment pipeline. In Code, apply the project value pc:aisamay4rno1o0y2z3l67ry4k to all taggable resources. Read each repo's value from typed config and fail synth with the parameter name if it is missing. Preserve existing tags and verify the values on resources in the synthesized templates. In the F02-S13 account-ID check, exclude only the exact APN tag key and keep scanning its value and every other field. Local reference commits on venkat/apn-tags: Infra e76b6d3 and Code 160c63f.",
+      "title": "Apply AWS Partner Network tags across the Infra and Code repos"
+    },
+    "apply-aws-partner-network-tags-across-the-infra-and-code-rep.1": {
+      "acceptance_criteria": [
+        "The Infrastructure CDK app shall apply tag aws-apn-id-112712885429 with the landing-zone value pc:5ug5ir291ahz9ttc8hz0cmmvf from typed config to the baseline KMS key, VPC, VPN, budget alert and deployment pipeline.",
+        "The Infrastructure CDK app shall retain the existing project, owner, environment and cost-center tags on every resource that receives the APN tag.",
+        "Assert the rendered tag key and value on AWS::KMS::Key, AWS::EC2::VPC, AWS::EC2::VPNConnection, the AWS::Budgets::Budget for the budget alert, and AWS::CodePipeline::Pipeline in their synthesized stack templates.",
+        "If the landing-zone APN tag value is missing from the typed config, then synthesis shall fail naming the missing parameter."
+      ],
+      "atomic": true,
+      "consequence": "recommendation",
+      "data_class": "internal",
+      "dependencies": [],
+      "effort": "S",
+      "id": "apply-aws-partner-network-tags-across-the-infra-and-code-rep.1",
+      "intent": "Tag the baseline KMS key, VPC, VPN, budget alert and deployment pipeline with the landing-zone APN tag value while keeping existing project tags.",
+      "level": "pbi",
+      "maturity": "drafted",
+      "open_questions": [
+        "What is the exact landing-zone APN tag key and value, and which parameter name in config/parameters.md holds it?"
+      ],
+      "parent": "apply-aws-partner-network-tags-across-the-infra-and-code-rep",
+      "problems": [
+        "1 open question(s)"
+      ],
+      "review": "light",
+      "scope": {
+        "areas": [
+          "project-mep-AWS-Infrastructure lib/ tagging and stacks",
+          "project-mep-AWS-Infrastructure test/"
+        ],
+        "files": [],
+        "functions": []
+      },
+      "ship_notes": [
+        "Build on Infra commit e76b6d3 on venkat/apn-tags. Reuse applyTags in lib/governance/governance.ts, move the APN value into typed config and add the missing resource-level synth assertions. Inspect the shared helper's wider effect when reviewing the Infra PR. Include the F02-S13 test change from child .3 in the same delivery or land .3 first.",
+        "Do not change protected quality-gate files (jest/tsconfig/eslint/prettier config, package.json scripts).",
+        "Deployment of the tag change goes through the pipeline and a person; agents do not deploy."
+      ],
+      "status": "drafted",
+      "title": "Apply landing-zone APN tag in the Infrastructure repo",
+      "user_story": "As a cloud platform owner, I want the baseline resources tagged with the landing-zone APN value, so that AWS Partner Network attribution covers the baseline.",
+      "validation_tier": "light",
+      "work_type": "cdk-infrastructure"
+    },
+    "apply-aws-partner-network-tags-across-the-infra-and-code-rep.2": {
+      "acceptance_criteria": [
+        "The Code CDK app shall apply tag aws-apn-id-112712885429 with the project value pc:aisamay4rno1o0y2z3l67ry4k from typed config to all taggable resources in every stack.",
+        "Keep the existing project, owner, environment, cost-center and repo tags and their values.",
+        "Keep the stack-level checks and assert the project APN tag on rendered resources. For each stack containing taggable types, list the representative types tested and check their resources, including the pipeline in the pipeline stack, AWS::S3::Bucket and AWS::DMS::Endpoint in the DMS stack, and AWS::Lambda::Function in the load stack where synthesized. No synthesized Code template shall contain the landing-zone APN value pc:5ug5ir291ahz9ttc8hz0cmmvf.",
+        "If the project APN tag value is missing from the typed config, then synthesis shall fail naming the missing parameter."
+      ],
+      "atomic": true,
+      "consequence": "recommendation",
+      "data_class": "internal",
+      "dependencies": [],
+      "effort": "S",
+      "id": "apply-aws-partner-network-tags-across-the-infra-and-code-rep.2",
+      "intent": "Tag all taggable resources in the Code repo with the project APN tag value while keeping existing project tags.",
+      "level": "pbi",
+      "maturity": "drafted",
+      "open_questions": [
+        "What is the exact project APN tag key and value, and which parameter name in config/parameters.md holds it?",
+        "Does adding a tag on load-pipeline resources count as a load-pipeline change under the Dec 14 freeze?"
+      ],
+      "parent": "apply-aws-partner-network-tags-across-the-infra-and-code-rep",
+      "problems": [
+        "2 open question(s)",
+        "scope names 3 file(s) not in the codebase: project-mep-AWS-Code/bin/app.ts, project-mep-AWS-Code/lib/config/config.ts, project-mep-AWS-Code/lib/naming.ts"
+      ],
+      "review": "light",
+      "scope": {
+        "areas": [
+          "project-mep-AWS-Code bin/ and lib/ tagging",
+          "project-mep-AWS-Code test/"
+        ],
+        "files": [
+          "project-mep-AWS-Code/bin/app.ts",
+          "project-mep-AWS-Code/lib/config/config.ts",
+          "project-mep-AWS-Code/lib/naming.ts"
+        ],
+        "functions": []
+      },
+      "ship_notes": [
+        "Build on Code commit 160c63f on venkat/apn-tags. Reuse sharedTags in lib/naming.ts and the stack checks in test/bin/app-review.test.ts. Extend the config and tests to cover a missing parameter and the rendered resource tags.",
+        "Code changes freeze on 2026-12-18 except fixes for failed tests, and load-pipeline changes freeze on 2026-12-14.",
+        "Do not change protected quality-gate files (jest/tsconfig/eslint/prettier config, package.json scripts)."
+      ],
+      "status": "drafted",
+      "title": "Apply project APN tag in the Code repo",
+      "user_story": "As a cloud platform owner, I want every taggable project resource tagged with the project APN value, so that AWS Partner Network attribution covers the project workload.",
+      "validation_tier": "light",
+      "work_type": "cdk-infrastructure"
+    },
+    "apply-aws-partner-network-tags-across-the-infra-and-code-rep.3": {
+      "acceptance_criteria": [
+        "In test/contract/baseline-contract.test.ts, F02-S13 AC11 shall skip only the exact property name aws-apn-id-112712885429 under each parameter's Tags when scanning for 12-digit sequences.",
+        "The F02-S13 account-ID check shall continue to scan the value of the APN tag and every other field for 12-digit account IDs.",
+        "If a key merely contains or resembles the APN tag key, then the account-ID check shall still scan it.",
+        "If an APN tag value contains a 12-digit account ID, then the account-ID check shall report a failure."
+      ],
+      "atomic": true,
+      "consequence": "recommendation",
+      "data_class": "internal",
+      "dependencies": [],
+      "effort": "XS",
+      "id": "apply-aws-partner-network-tags-across-the-infra-and-code-rep.3",
+      "intent": "Change the F02-S13 baseline-contract account-ID check so the exact APN tag key is skipped by the 12-digit scan while its value and every other field are still checked.",
+      "level": "pbi",
+      "maturity": "drafted",
+      "open_questions": [
+        "Which exact APN tag key string does the check exclude, and is it the same key in both repos?"
+      ],
+      "parent": "apply-aws-partner-network-tags-across-the-infra-and-code-rep",
+      "problems": [
+        "1 open question(s)"
+      ],
+      "review": "light",
+      "scope": {
+        "areas": [
+          "project-mep-AWS-Infrastructure scripts/baseline-contract",
+          "project-mep-AWS-Infrastructure test/scripts/baseline-contract"
+        ],
+        "files": [],
+        "functions": []
+      },
+      "ship_notes": [
+        "Build on the exact-key change in Infra commit e76b6d3 at test/contract/baseline-contract.test.ts. Keep its value and other fields in the scan and retain the existing coverage checks.",
+        "Tests must include valid and invalid fixtures, including a near-match key and an APN value that contains an account ID."
+      ],
+      "status": "drafted",
+      "title": "Exclude only the APN tag key from the F02-S13 account-ID scan",
+      "user_story": "As a security reviewer, I want the account-ID check to ignore only the APN tag key, so that APN tags pass without weakening detection of account IDs elsewhere.",
+      "validation_tier": "light",
+      "work_type": "checker-script"
+    },
+    "extend-the-baseline-kms-key-policy-for-s3-tables-maintenance": {
+      "acceptance_criteria": [
+        "AllowS3TablesMaintenance shall grant only maintenance.s3tables.amazonaws.com the actions kms:GenerateDataKey and kms:Decrypt with Resource * and StringLike on kms:EncryptionContext:aws:s3:arn matching arn:aws:s3tables:<stack-region>:<stack-account>:bucket/*. The bucket pattern covers all S3 Tables buckets in that account and Region so Infra can define the policy independently of bucket names owned by Code.",
+        "AllowCloudWatchAlarms shall grant only cloudwatch.amazonaws.com the actions kms:GenerateDataKey* and kms:Decrypt with Resource *, StringEquals on aws:SourceAccount for the stack account and ArnLike on aws:SourceArn matching arn:aws:cloudwatch:<stack-region>:<stack-account>:alarm:*.",
+        "AllowEventBridgeNotifications shall grant only events.amazonaws.com the actions kms:GenerateDataKey* and kms:Decrypt with Resource * and StringLike on kms:EncryptionContext:aws:sns:topicArn matching arn:aws:sns:<stack-region>:<stack-account>:*. Use the SNS encryption context for this statement and omit aws:SourceAccount, aws:SourceArn and aws:SourceOrgID.",
+        "AllowSnsTopicEncryption shall grant only sns.amazonaws.com the actions kms:GenerateDataKey and kms:Decrypt with Resource * and the same StringLike SNS topic ARN encryption-context condition.",
+        "Each new Allow statement shall have exactly one named service principal. Reject wildcard principals, kms:* and any action outside the exact sets above. The only action pattern permitted in the four new statements is kms:GenerateDataKey* for CloudWatch alarms and EventBridge.",
+        "Extend the F02-S03 principal guard to recognize exactly the four additional statements. Preserve EnableAccountRoot, AllowSecretsManager, AllowCloudWatchLogs and the assertions for their existing access. Tests shall detect unexpected statement IDs or principals and additional actions or missing conditions in the new statements.",
+        "Use Template.fromStack to assert each new statement's effect, principal, actions, resource and conditions in us-east-1 and us-east-2. Global test coverage shall remain at or above 80%.",
+        "When npm run synth runs offline, the app shall synthesize with no unsuppressed cdk-nag AwsSolutions errors."
+      ],
+      "atomic": true,
+      "consequence": "authorized_action",
+      "data_class": "confidential",
+      "dependencies": [
+        "F02-S03"
+      ],
+      "effort": "S",
+      "id": "extend-the-baseline-kms-key-policy-for-s3-tables-maintenance",
+      "intent": "The shared baseline KMS key policy lets S3 Tables maintenance and the CloudWatch alarms, EventBridge and SNS notification path use the key, with each grant scoped to its intended use.",
+      "level": "pbi",
+      "maturity": "refined",
+      "open_questions": [],
+      "parent": null,
+      "problems": [],
+      "review": "full",
+      "scope": {
+        "areas": [
+          "lib/",
+          "test/"
+        ],
+        "files": [],
+        "functions": []
+      },
+      "ship_notes": [
+        "Repo is project-mep-AWS-Infrastructure only; do not touch project resources or the Code repo.",
+        "Agent runs no cdk deploy, diff or bootstrap; deploy goes through the baseline pipeline with a person's approval.",
+        "cdk-nag AwsSolutionsChecks must be clean; any suppression needs a written reason.",
+        "Build on Infra commit 512e658 on venkat/baseline-kms-load-notifications in lib/kms/baseline-key.ts and test/kms/baseline-key.test.ts. Call out the account-and-Region bucket/* scope and the Code-owned bucket names in the Infra PR for review.",
+        "Related stories F04-S05 and F04-S07 consume these grants. If they need a value not in the ADR 0002 baseline contract, publish it under /mep/baseline/ and update the contract table.",
+        "No secrets in code; all values come from the typed config module.",
+        "Subject to the load-pipeline freeze from 2026-12-14 and the code freeze from 2026-12-18."
+      ],
+      "status": "refined",
+      "title": "Extend baseline KMS key policy for S3 Tables maintenance and encrypted alerts",
+      "user_story": "As a platform engineer, I want the shared KMS key policy to grant scoped access to S3 Tables maintenance and to the alert-notification services, so that POC table buckets and load and pipeline failure notifications stay encrypted with the customer-managed key.",
+      "validation_tier": "standard",
+      "work_type": "cdk-infrastructure"
     }
   },
   "not_decomposed": [],
