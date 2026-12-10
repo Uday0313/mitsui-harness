@@ -184,6 +184,51 @@ class Findings(unittest.TestCase):
         self.assertTrue(all(f["severity"] == "critical" for f in found))
 
 
+class ReviewReplies(unittest.TestCase):
+    """A long reply with a JSON slip must not fail the step, and a resume must not redo parts."""
+
+    SC = {"repo": "planning", "target": ROOT, "branch": "b", "base_name": "main", "base": "0" * 40}
+    GOOD = {"severity": "major", "category": "correctness", "file": "a.py", "line": 1, "anchor": "x = 1",
+            "title": "t", "detail": "d", "suggestion": "s"}
+
+    def test_the_failing_reply_from_studio_is_repaired(self):
+        broken = '{"summary": "s", "findings": [{"title": "a ] b }", "detail": "x"}]], "resolved": []}'
+        self.assertEqual(json.loads(pr_review.repair_json(broken))["findings"][0]["title"], "a ] b }")
+        self.assertEqual(json.loads(pr_review.repair_json('{"a": [1, 2,], }')), {"a": [1, 2]})
+        self.assertEqual(json.loads(pr_review.repair_json('{"a": [{"b": 1}')), {"a": [{"b": 1}]})
+
+    def test_unrepairable_json_is_asked_for_once_more(self):
+        calls = []
+
+        def ask(text, **kw):
+            calls.append(kw["params"])
+            if kw["params"].get("reask"):
+                return "<<<FINDINGS>>>\n" + json.dumps({"findings": [self.GOOD]}) + "\n<<<END FINDINGS>>>"
+            return '<<<FINDINGS>>>\n{"findings": [{"title": "t" "detail": "no comma"}]}\n<<<END FINDINGS>>>'
+
+        res = pr_review.review(self.SC, mode="full", chunks=["diff"], validator="", decided=[], invoke=ask)
+        self.assertEqual(len(res["findings"]), 1)
+        self.assertEqual([c.get("reask") for c in calls], [None, "json"])
+
+    def test_resume_skips_parts_already_reviewed(self):
+        asked, saved = [], {}
+
+        def ask(text, **kw):
+            asked.append(kw["params"]["part"])
+            if kw["params"]["part"] == "2/2" and len(asked) == 2:
+                raise RuntimeError("kiro acp stopped")
+            return "<<<FINDINGS>>>\n" + json.dumps({"findings": [self.GOOD]}) + "\n<<<END FINDINGS>>>"
+
+        with self.assertRaises(RuntimeError):
+            pr_review.review(self.SC, mode="full", chunks=["p1", "p2"], validator="", decided=[], invoke=ask,
+                             done=saved, on_part=lambda k, v: None)
+        self.assertEqual(list(saved), ["1"])
+        pr_review.review(self.SC, mode="full", chunks=["p1", "p2"], validator="", decided=[], invoke=ask, done=saved)
+        self.assertEqual(asked, ["1/2", "2/2", "2/2"])              # part 1 was not sent again
+        pr_review.review(self.SC, mode="full", chunks=["p1 changed", "p2"], validator="", decided=[], invoke=ask, done=saved)
+        self.assertEqual(asked[-1], "1/2")                          # a changed part is reviewed again
+
+
 class StopRules(unittest.TestCase):
     """The loop can only end; it never runs past the cap or repeats a round that did not help."""
 
@@ -424,6 +469,13 @@ class StudioRuns(unittest.TestCase):
         self.assertEqual(self.db.pr_review(rid2)["verdict"], "ready")
         self.assertEqual([c[1] for c in kiro2.calls].count("pr_fix"), 0)
         self.assertEqual(f["decision_note"], "accepted risk, ticket 12")
+
+    def test_decisions_are_all_or_nothing(self):
+        rid = self.run_review(FakeKiro(self.repo), FakeVerifier(), auto_fix=False)
+        with self.assertRaisesRegex(ValueError, "reason"):
+            self.runner.pr_decide(rid, [{"code": "F02", "status": "deferred", "note": ""},
+                                        {"code": "F01", "status": "wont_fix", "note": ""}])
+        self.assertEqual(self.by_code(rid)["F02"]["decided_by"], "verifier")   # unchanged: nothing saved
 
     def test_manual_triage_fix(self):
         kiro, ver = FakeKiro(self.repo), FakeVerifier()

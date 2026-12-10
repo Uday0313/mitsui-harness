@@ -315,7 +315,8 @@ class Runner:
             raise ValueError("the review is running; wait for it to stop at triage or finish")
         allowed = {"accepted", "open", "wont_fix", "false_positive", "deferred"}
         codes = {f["code"]: f for f in self.db.findings(rid)}
-        for d in decisions:
+        todo = []
+        for d in decisions:                    # check every decision first: none is saved if one is bad
             f = codes.get(d.get("code", ""))
             status = d.get("status", "")
             if not f or status not in allowed:
@@ -326,8 +327,9 @@ class Runner:
                     and f["severity"] in pr_review.BLOCKING and f["verification"] != "rejected":
                 raise ValueError(f"{f['code']} is {f['severity']}: write a reason to mark it "
                                  f"{status.replace('_', ' ')}")
-            self.db.update_finding(rid, f["code"], status=status, decided_by="human",
-                                   decision_note=(d.get("note") or "").strip() or None)
+            todo.append((f["code"], status, (d.get("note") or "").strip() or None))
+        for code, status, note in todo:
+            self.db.update_finding(rid, code, status=status, decided_by="human", decision_note=note)
         if pr["status"] == "completed":
             self._pr_finish(rid, pr.get("reason") or "")        # decisions after the end update the verdict
         return self.db.findings(rid)
@@ -342,7 +344,12 @@ class Runner:
         ctx = run["context"]
         ctx["decision"] = action
         self.db.set_context(rid, ctx)
-        self.resume(rid)
+        try:
+            self.resume(rid)
+        except Exception:
+            ctx["decision"] = None             # do not leave a choice behind for a later resume
+            self.db.set_context(rid, ctx)
+            raise
 
     def resume(self, rid: str, from_step: Optional[str] = None) -> None:
         run = self.db.run(rid)
@@ -752,10 +759,19 @@ class Runner:
                 chunks = pr_review.collect(sc["target"], rnd["before"], rnd["commit"], False)["chunks"]
                 open_findings = [f for f in self.db.findings(rid) if f["code"] in rnd.get("fixing", [])]
                 mode = "recheck"
-            decided = ctx.get("decided", []) + [f for f in self.db.findings(rid) if f["status"] in pr_review.DECIDED]
+            # Only a person's decisions are settled for the reviewer; a verifier rejection is not.
+            decided = ctx.get("decided", []) + [f for f in self.db.findings(rid) if f["status"] in pr_review.DECIDED
+                                                and f["decided_by"] in ("human", "carried")]
+            parts = rnd.setdefault("parts", {})
+
+            def checkpoint(key: str, value: dict) -> None:
+                parts[key] = value
+                self._pr_save(rid, ctx)
+                log("check", f"part {key} of {len(chunks)} reviewed")
+
             res = pr_review.review(sc, mode=mode, chunks=chunks, validator=ctx.get("validator", ""),
                                    decided=decided, open_findings=open_findings, invoke=self.pr_invoke,
-                                   step=step["name"])
+                                   step=step["name"], done=parts, on_part=checkpoint)
             rnd["claimed_resolved"] = res["resolved"]
             new, carried = self._add_findings(rid, sc, res["findings"], r, ctx, rnd)
             rnd["new"] = new

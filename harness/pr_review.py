@@ -355,25 +355,89 @@ def _kiro(invoke: Optional[Invoker]) -> Invoker:
     return invoke_kiro
 
 
-def _json_block(reply: str, marker: str, template: str) -> dict:
-    block = prompts.extract(reply, marker)
-    if block is None:
-        raise PRReviewError(f"{template} reply had no <<<{marker}>>> envelope")
+def repair_json(text: str) -> str:
+    """Fix the structural slips models make in long JSON: trailing commas, a stray closing
+    bracket (`}]]`), missing closers at the end. Strings are left untouched."""
+    out: List[str] = []
+    stack: List[str] = []
+    in_str = esc = False
+    pairs = {"}": "{", "]": "["}
+    for ch in text:
+        if in_str:
+            out.append(ch)
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append(ch)
+        elif ch in "}]":
+            if not stack or stack[-1] != pairs[ch]:
+                continue                       # a closer with nothing to close: drop it
+            stack.pop()
+        out.append(ch)
+    if in_str:
+        out.append('"')
+    out.extend("}" if o == "{" else "]" for o in reversed(stack))
+    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+
+
+def _parse(block: str) -> dict:
     block = re.sub(r"^```(?:json)?\s*|\s*```$", "", block.strip())
     try:
         data = json.loads(block)
-    except json.JSONDecodeError as e:
-        raise PRReviewError(f"{template} reply's <<<{marker}>>> block is not valid JSON: {e}") from e
+    except json.JSONDecodeError:
+        data = json.loads(repair_json(block))  # raises JSONDecodeError when it cannot be repaired
     if not isinstance(data, dict):
-        raise PRReviewError(f"{template} reply's <<<{marker}>>> block is not a JSON object")
+        raise json.JSONDecodeError("not a JSON object", block, 0)
     return data
+
+
+def _json_block(reply: str, marker: str, template: str,
+                reask: Optional[Callable[[str], str]] = None) -> dict:
+    """The envelope's JSON object. Malformed JSON is repaired when the slip is structural;
+    otherwise, with `reask`, the agent is asked once to send the same content again as valid
+    JSON (a short turn: no tools, no re-review)."""
+    block = prompts.extract(reply, marker)
+    if block is None and reask is None:
+        raise PRReviewError(f"{template} reply had no <<<{marker}>>> envelope")
+    err = "no envelope"
+    if block is not None:
+        try:
+            return _parse(block)
+        except json.JSONDecodeError as e:
+            err = str(e)
+    if reask is None:
+        raise PRReviewError(f"{template} reply's <<<{marker}>>> block is not valid JSON: {err}")
+    again = reask(f"Your previous reply could not be parsed ({err}). Do not review again and do not use any "
+                  f"tool. Send the SAME content once more as one valid JSON object, inside <<<{marker}>>> and "
+                  f"<<<END {marker}>>>, and nothing else. Your previous reply was:\n\n{(block or reply)[-60000:]}")
+    block2 = prompts.extract(again, marker)
+    try:
+        if block2 is None:
+            raise json.JSONDecodeError("no envelope", again or "", 0)
+        return _parse(block2)
+    except json.JSONDecodeError as e:
+        raise PRReviewError(f"{template} reply's <<<{marker}>>> block is not valid JSON, also after asking "
+                            f"again: {err}; then {e}") from e
 
 
 def review(sc: dict, *, mode: str, chunks: List[str], validator: str, decided: List[dict],
            open_findings: Optional[List[dict]] = None, invoke: Optional[Invoker] = None,
-           step: str = "review") -> dict:
+           step: str = "review", done: Optional[Dict[str, dict]] = None,
+           on_part: Optional[Callable[[str, dict], None]] = None) -> dict:
     """Step `review` (mode `full`) or `review_<n>` (mode `recheck`): one read-only Kiro turn
-    per diff chunk. Returns {"findings": [...], "resolved": [codes], "summary": str}."""
+    per diff chunk. Returns {"findings": [...], "resolved": [codes], "summary": str}.
+
+    `done` holds parts already reviewed (key: part number, value: {"hash", "data"}); a part
+    whose diff is unchanged is not sent again, so a resume continues at the part that failed.
+    `on_part(key, value)` is called after each part so the caller can checkpoint it."""
+    done = done if done is not None else {}
     ask = _kiro(invoke)
     found: List[dict] = []
     resolved: set = set()
@@ -385,9 +449,18 @@ def review(sc: dict, *, mode: str, chunks: List[str], validator: str, decided: L
             change=(f"Part {i} of {len(chunks)}.\n\n" if len(chunks) > 1 else "") + chunk,
             validator=validator or "(not run)", decided=format_decided(decided),
             open_findings=brief(open_findings or []) if mode == "recheck" else "(none: full review)")
-        reply = ask(preamble(sc) + rendered.text, agent="reviewer", step=step, template="pr_review",
-                    params={"repo": sc["repo"], "mode": mode, "part": f"{i}/{len(chunks)}"})
-        data = _json_block(reply, "FINDINGS", "pr_review")
+        key, digest = str(i), hashlib.sha1(chunk.encode("utf-8")).hexdigest()[:16]
+        if done.get(key, {}).get("hash") == digest:
+            data = done[key]["data"]
+        else:
+            params = {"repo": sc["repo"], "mode": mode, "part": f"{i}/{len(chunks)}"}
+            reply = ask(preamble(sc) + rendered.text, agent="reviewer", step=step, template="pr_review",
+                        params=params)
+            data = _json_block(reply, "FINDINGS", "pr_review", reask=lambda text: ask(
+                text, agent="reviewer", step=step, template="pr_review", params={**params, "reask": "json"}))
+            done[key] = {"hash": digest, "data": data}
+            if on_part:
+                on_part(key, done[key])
         found += [normalize(f, "kiro") for f in data.get("findings") or [] if isinstance(f, dict)]
         resolved |= {str(c) for c in data.get("resolved") or []}
         if data.get("summary"):
