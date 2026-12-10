@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,14 @@ sys.path.insert(0, os.path.join(ROOT, "harness", "studio"))
 
 import pr_review  # noqa: E402
 import prompts  # noqa: E402
+
+
+def rmtree(path: str) -> None:
+    """Remove a temp tree; git object files are read-only on Windows."""
+    def retry(func, p, _exc):
+        os.chmod(p, stat.S_IWRITE)
+        func(p)
+    shutil.rmtree(path, onerror=retry) if os.path.exists(path) else None
 
 
 def sh(cwd: str, *args: str) -> str:
@@ -60,7 +69,7 @@ class Repo:
 
     def close(self) -> None:
         pr_review.REPOS.pop("tmp", None)
-        shutil.rmtree(self.dir, ignore_errors=True)
+        rmtree(self.dir)
 
 
 # --- pure functions ---------------------------------------------------------------------------
@@ -153,9 +162,21 @@ class Findings(unittest.TestCase):
         self.assertEqual(pr_review.to_fix([f], auto=True, sc=sc), [])
         self.assertEqual(len(pr_review.to_fix([{**f, "status": "accepted"}], auto=True, sc=sc)), 1)
 
+    def test_generic_anchors_need_matching_titles(self):
+        a = {"file": "a.py", "category": "reliability", "anchor": "pass", "title": "Error swallowed in load()"}
+        b = {**a, "title": "Retry loop never ends in fetch()"}
+        self.assertFalse(pr_review.same_issue(a, b))
+        self.assertNotEqual(pr_review.normalize(a, "kiro")["fingerprint"], pr_review.normalize(b, "kiro")["fingerprint"])
+        self.assertTrue(pr_review.same_issue(a, {**a, "title": "Error swallowed in load"}))
+
+    def test_base_cannot_be_a_git_option(self):
+        with self.assertRaises(pr_review.PRReviewError):
+            pr_review.scope("planning", "--output=x", include_uncommitted=False)
+
     def test_severity_is_coerced_to_the_scale(self):
         for raw, want in (("CRITICAL", "critical"), ("Blocking", "major"), ("must fix", "major"),
-                          ("low", "minor"), ("whatever", "minor"), ("nit", "nit")):
+                          ("low", "minor"), ("whatever", "major"), ("blocker", "major"), ("P1", "major"),
+                          ("info", "nit"), ("nit", "nit")):
             self.assertEqual(pr_review.normalize({"severity": raw, "title": "t"}, "kiro")["severity"], want)
 
     def test_dedupe_keeps_the_higher_severity(self):
@@ -333,6 +354,10 @@ class FakeKiro:
                 {"severity": "major", "category": "correctness", "file": "other.py", "line": 1, "anchor": "X = 1",
                  "title": "Unrelated old code", "detail": "d", "suggestion": "s"}],
                 "resolved": ["F01"] if self.really_fix else []}) + "\n<<<END FINDINGS>>>"
+        if template == "pr_fix" and "F02" in params.get("findings", ""):
+            write(self.repo.dir, "app.py", 'def last(items):\n    \"\"\"Last item.\"\"\"\n    return items[-1]\n')
+            commit(self.repo.dir, "docstring", "app.py")
+            return '<<<FIXES>>>\n{"fixed": ["F02"], "not_fixed": [], "commit": ""}\n<<<END FIXES>>>'
         if template == "pr_fix":
             write(self.repo.dir, "app.py", "def last(items):\n    return items[-1]\n" if self.really_fix
                   else f"def last(items):\n{BUG_LINE}  # tried\n")
@@ -363,6 +388,7 @@ class StudioRuns(unittest.TestCase):
         from db import DB
         self.runner_mod = runner_mod
         self.tmp = tempfile.mkdtemp(prefix="pr-db-")
+        self._audit = runner_mod.AUDIT_DIR
         runner_mod.AUDIT_DIR = os.path.join(self.tmp, "audit")
         self.db = DB(os.path.join(self.tmp, "h.db"))
         self.repo = Repo()
@@ -377,7 +403,8 @@ class StudioRuns(unittest.TestCase):
             os.environ["AEW_AUTO_APPROVE"] = self._env
         self.repo.close()
         self.db._conn.close()
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        rmtree(self.tmp)
+        self.runner_mod.AUDIT_DIR = self._audit
 
     def run_review(self, kiro, verifier, **kw):
         self.runner.pr_invoke, self.runner.pr_verifier = kiro, verifier
@@ -476,6 +503,48 @@ class StudioRuns(unittest.TestCase):
             self.runner.pr_decide(rid, [{"code": "F02", "status": "deferred", "note": ""},
                                         {"code": "F01", "status": "wont_fix", "note": ""}])
         self.assertEqual(self.by_code(rid)["F02"]["decided_by"], "verifier")   # unchanged: nothing saved
+
+    def test_a_finished_review_can_fix_accepted_minor_findings_within_the_cap(self):
+        kiro = FakeKiro(self.repo)
+        rid = self.run_review(kiro, FakeVerifier(reject_nits=False), max_rounds=2)
+        self.assertEqual(self.db.run(rid)["status"], "completed")          # F01 fixed in round 1
+        self.assertFalse(self.runner.pr_fix_info(rid)["can_fix"])           # nothing accepted yet
+        self.runner.pr_decide(rid, [{"code": "F02", "status": "accepted", "note": ""}])
+        info = self.runner.pr_fix_info(rid)
+        self.assertEqual((info["can_fix"], info["round"], info["fixable"]), (True, 2, ["F02"]))
+        self.runner.pr_fix_more(rid)
+        self.wait()
+        self.assertEqual(self.db.run(rid)["status"], "completed")
+        self.assertEqual(self.by_code(rid)["F02"]["status"], "fixed")
+        self.assertEqual({s["name"]: s["status"] for s in self.db.steps(rid)}["fix_2"], "ok")
+        self.runner.pr_decide(rid, [{"code": "F03", "status": "accepted", "note": ""}])
+        self.assertIn("used 2", self.runner.pr_fix_info(rid)["why"])        # the cap still holds
+        with self.assertRaises(ValueError):
+            self.runner.pr_fix_more(rid)
+
+    def test_harness_files_are_explained_not_fixed(self):
+        rid = self.run_review(FakeKiro(self.repo), FakeVerifier(reject_nits=False), max_rounds=2)
+        pr_review.REPOS["tmp"] = self.repo.dir
+        real = pr_review.frozen
+        pr_review.frozen = lambda sc, path: path == "app.py"
+        try:
+            self.runner.pr_decide(rid, [{"code": "F02", "status": "accepted", "note": ""}])
+            info = self.runner.pr_fix_info(rid)
+        finally:
+            pr_review.frozen = real
+        self.assertFalse(info["can_fix"])
+        self.assertIn("harness files", info["why"])
+
+    def test_a_later_human_reopen_supersedes_an_earlier_wont_fix(self):
+        rid = self.run_review(FakeKiro(self.repo), FakeVerifier(), auto_fix=False)
+        self.runner.pr_decide(rid, [{"code": "F01", "status": "wont_fix", "note": "risk accepted"}])
+        self.assertEqual(len(self.db.decided_findings("tmp", self.repo_branch(), "x")), 1)
+        rid2 = self.run_review(FakeKiro(self.repo), FakeVerifier(), auto_fix=False, max_rounds=0)
+        self.runner.pr_decide(rid2, [{"code": "F01", "status": "open", "note": ""}])
+        self.assertEqual(self.db.decided_findings("tmp", self.repo_branch(), "x"), [])
+
+    def repo_branch(self):
+        return sh(self.repo.dir, "git", "rev-parse", "--abbrev-ref", "HEAD")
 
     def test_manual_triage_fix(self):
         kiro, ver = FakeKiro(self.repo), FakeVerifier()

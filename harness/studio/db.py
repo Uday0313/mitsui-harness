@@ -316,15 +316,18 @@ class DB:
                 (*fields.values(), rid, code))
 
     def decided_findings(self, repo: str, branch: str, exclude_run: Optional[str] = None) -> List[dict]:
-        """Human decisions from earlier reviews of this branch (latest per fingerprint): what
-        later reviews must treat as settled."""
+        """Human decisions from earlier reviews of this branch: what later reviews must treat as
+        settled. The latest human decision per fingerprint wins, so a finding a person later
+        re-opened or accepted is no longer settled."""
         rows = self._q("SELECT * FROM pr_findings WHERE repo=? AND branch=? AND run_id<>? AND "
-                       "status IN ('wont_fix','false_positive','deferred') AND decided_by IN ('human','carried') "
-                       "ORDER BY updated_at DESC", (repo, branch, exclude_run or ""))
+                       "decided_by IN ('human','carried') ORDER BY updated_at DESC, run_id DESC",
+                       (repo, branch, exclude_run or ""))
         seen, out = set(), []
         for r in rows:
-            if r["fingerprint"] not in seen:
-                seen.add(r["fingerprint"])
+            if r["fingerprint"] in seen:
+                continue
+            seen.add(r["fingerprint"])
+            if r["status"] in ("wont_fix", "false_positive", "deferred"):
                 out.append(dict(r))
         return out
 

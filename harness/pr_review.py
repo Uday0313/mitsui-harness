@@ -207,8 +207,9 @@ def collect(target: str, base: str, head: Optional[str] = None, include_uncommit
     """The change from `base` to `head` (a commit) or to the working tree (head None and
     include_uncommitted), with untracked files as new-file sections."""
     rng = [base, head] if head else ([base] if include_uncommitted else [base, "HEAD"])
-    diff = must(target, "diff", "--no-color", "--find-renames", *rng)
-    names = must(target, "diff", "--name-status", "--find-renames", *rng)
+    q = ("-c", "core.quotepath=off")          # real (non-ASCII) paths, not "\303\251" escapes
+    diff = must(target, *q, "diff", "--no-color", "--find-renames", *rng)
+    names = must(target, *q, "diff", "--name-status", "--find-renames", *rng)
     files = []
     for line in names.splitlines():
         parts = line.split("\t")
@@ -216,7 +217,7 @@ def collect(target: str, base: str, head: Optional[str] = None, include_uncommit
             files.append({"status": parts[0][:1], "path": parts[-1]})
     sections = _split_files(diff)
     if include_uncommitted and not head:
-        _, untracked = git(target, "ls-files", "--others", "--exclude-standard")
+        _, untracked = git(target, *q, "ls-files", "--others", "--exclude-standard")
         for rel in [u for u in untracked.splitlines() if u.strip()]:
             files.append({"status": "A", "path": rel})
             if GENERATED.search(rel):
@@ -240,6 +241,8 @@ def scope(repo: str, base: Optional[str] = None, include_uncommitted: bool = Tru
     branch = current_branch(target)
     if branch == "HEAD":
         raise PRReviewError(f"{repo} is on a detached HEAD; check out the branch to review")
+    if base and base.strip().startswith("-"):
+        raise PRReviewError(f"`{base}` is not a branch, tag or commit")
     if base:
         base_name, base_sha = base, must(target, "rev-parse", "--verify", f"{base}^{{commit}}")
     else:
@@ -276,10 +279,16 @@ def _path(p: Optional[str]) -> Optional[str]:
     return p or None
 
 
+GENERIC_ANCHOR = 20        # anchors shorter than this (normalized) are too common to identify an issue
+
+
 def fingerprint(f: dict) -> str:
-    """Stable across rounds and line shifts: file + category + the quoted code (or the title)."""
-    key = "|".join([_path(f.get("file")) or "", f.get("category") or "",
-                    _norm(f.get("anchor") or "") or _norm(f.get("title") or "")])
+    """Stable across rounds and line shifts: file + category + the quoted code (or the title).
+    A short, generic anchor (`pass`, `return None`, `}`) also takes the title, so two issues on
+    look-alike lines in one file stay apart."""
+    anchor = _norm(f.get("anchor") or "")
+    ident = anchor if len(anchor) >= GENERIC_ANCHOR else "|".join([anchor, _norm(f.get("title") or "")])
+    key = "|".join([_path(f.get("file")) or "", f.get("category") or "", ident])
     return hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
 
 
@@ -290,14 +299,26 @@ def same_issue(a: dict, b: dict) -> bool:
         return False
     an, bn = _norm(a.get("anchor", "")), _norm(b.get("anchor", ""))
     if an and bn:
-        return an == bn and (a.get("category") or "") == (b.get("category") or "")
+        if an != bn or (a.get("category") or "") != (b.get("category") or ""):
+            return False
+        if len(an) >= GENERIC_ANCHOR:
+            return True
+        # a generic anchor alone proves nothing: the titles must agree as well
+        return difflib.SequenceMatcher(None, _norm(a.get("title", "")), _norm(b.get("title", ""))).ratio() >= 0.6
     return difflib.SequenceMatcher(None, _norm(a.get("title", "")), _norm(b.get("title", ""))).ratio() >= 0.8
 
 
 def normalize(raw: dict, source: str) -> dict:
-    sev = _norm(raw.get("severity", "")).replace("blocking", "major")
-    sev = sev if sev in SEVERITIES else ("major" if sev in ("high", "must fix", "must-fix") else
-                                          "minor" if sev in ("medium", "low", "should fix") else "minor")
+    sev = _norm(raw.get("severity", ""))
+    if sev not in SEVERITIES:
+        if sev.startswith("crit") or sev in ("p0", "blocker-critical"):
+            sev = "critical"
+        elif sev in ("medium", "low", "should fix", "should-fix", "moderate", "warning"):
+            sev = "minor"
+        elif sev in ("info", "trivial", "style", "nitpick", "suggestion"):
+            sev = "nit"
+        else:                                  # unknown, blocker, high, error, p1 ...: never downgrade
+            sev = "major"
     cat = _norm(raw.get("category", "")) or "correctness"
     try:
         line = int(raw.get("line")) if raw.get("line") not in (None, "") else None

@@ -322,7 +322,7 @@ class Runner:
             if not f or status not in allowed:
                 raise ValueError(f"bad decision {d}")
             if f["status"] == "fixed" and status != "open":
-                continue
+                raise ValueError(f"{f['code']} is already fixed; it can only be re-opened")
             if status in ("wont_fix", "false_positive", "deferred") and not (d.get("note") or "").strip() \
                     and f["severity"] in pr_review.BLOCKING and f["verification"] != "rejected":
                 raise ValueError(f"{f['code']} is {f['severity']}: write a reason to mark it "
@@ -333,6 +333,64 @@ class Runner:
         if pr["status"] == "completed":
             self._pr_finish(rid, pr.get("reason") or "")        # decisions after the end update the verdict
         return self.db.findings(rid)
+
+    def _open_round(self, rid: str, r: int) -> None:
+        """Make round `r`'s steps and the report runnable again (an earlier triage may have
+        skipped them)."""
+        names = {f"fix_{r}", f"check_{r}", f"review_{r}", f"verify_{r}", f"triage_{r}", "report"}
+        for s in self.db.steps(rid):
+            if s["name"] in names and s["status"] in ("skipped", "ok", "failed"):
+                self.db.update_step(rid, s["idx"], status="pending", detail=None, started_at=None, ended_at=None)
+
+    def pr_fix_info(self, rid: str) -> dict:
+        """Whether a finished review can run one more fix round on the findings a person
+        accepted, and if not, why (for the page)."""
+        run = self.db.run(rid)
+        if not run or run["kind"] != "pr_review":
+            raise ValueError("unknown PR review")
+        ctx, sc = run["context"], run["context"]["pr"]
+        findings = self.db.findings(rid)
+        accepted = [f for f in findings if f["status"] in ("accepted", "reopened") and f["verification"] != "rejected"]
+        fixable = pr_review.to_fix(findings, auto=False, sc=sc)
+        frozen = [f["code"] for f in accepted if pr_review.frozen(sc, f["file"])]
+        used = sum(1 for x in ctx["rounds"][1:] if x.get("fixing"))   # attempted rounds count, with or without a commit
+        why = ""
+        if run["status"] != "completed":
+            why = "the review has not finished"
+        elif not accepted:
+            why = "no finding is set to \"fix it\""
+        elif not fixable:
+            why = (f"{len(frozen)} accepted finding(s) ({', '.join(frozen)}) are in harness files Kiro may not edit "
+                   "(answer key): they need a person")
+        elif used >= ctx["options"]["max_rounds"]:
+            why = (f"this review allows {ctx['options']['max_rounds']} fix round(s) and has used {used}; start a new "
+                   "review with fix rounds (accepted findings must be accepted again there)")
+        return {"can_fix": not why, "why": why, "round": used + 1, "max_rounds": ctx["options"]["max_rounds"],
+                "fixable": [f["code"] for f in fixable], "frozen": frozen}
+
+    def pr_fix_more(self, rid: str) -> None:
+        """One more fix round on a finished review, for the findings a person accepted (minor or
+        nit included). Still inside the review's round limit."""
+        info = self.pr_fix_info(rid)
+        if not info["can_fix"]:
+            raise ValueError(f"cannot fix: {info['why']}")
+        run = self.db.run(rid)
+        ctx, sc = run["context"], run["context"]["pr"]
+        if pr_review.current_branch(sc["target"]) != sc["branch"]:
+            raise ValueError(f"{sc['repo']} is no longer on {sc['branch']}; check it out first")
+        dirty = pr_review.changed_paths(sc["target"])
+        if dirty:
+            raise ValueError("commit or stash your uncommitted changes first: " + ", ".join(dirty[:5]))
+        r = info["round"]
+        ctx["rounds"] = [x for x in ctx["rounds"] if x["round"] < r]
+        self._round(ctx, r)["fixing"] = info["fixable"]
+        ctx["stop_reason"] = ctx["stop_action"] = None
+        self.db.set_context(rid, ctx)
+        self._open_round(rid, r)
+        self.db.update_run(rid, status="queued", error=None)
+        self.db.update_pr_review(rid, verdict="pending", reason=None)
+        self.db.event(rid, "phase", f"fix round {r} requested by a person: {', '.join(info['fixable'])}")
+        self._launch(rid)
 
     def pr_continue(self, rid: str, action: str) -> None:
         """At a waiting triage: `fix` the accepted findings in the next round, or `finish`."""
@@ -800,10 +858,10 @@ class Runner:
             u = res["usage"] or {}
             if u.get("input_tokens") or u.get("output_tokens"):
                 self.db.add_tokens(rid, step["idx"], u.get("input_tokens", 0), u.get("output_tokens", 0), True)
-            rejected = 0
+            rejected = unverified = 0
             for f in items:
-                v = res["verdicts"].get(f["code"]) or {"verdict": "confirmed", "severity": None,
-                                                       "reason": "no verdict returned; kept as raised"}
+                v = res["verdicts"].get(f["code"]) or {"verdict": "pending", "severity": None,
+                                                       "reason": "the verifier returned no verdict: not verified, still counts"}
                 fields = {"verification": v["verdict"], "verify_note": v["reason"]}
                 if v["verdict"] == "rejected" and f["status"] == "open":
                     # The Decision column shows the verifier's call; a person can still overturn it.
@@ -812,9 +870,10 @@ class Runner:
                     fields["severity"] = v["severity"]
                     fields["verify_note"] = f"{f['severity']} → {v['severity']}: {v['reason']}"
                 rejected += v["verdict"] == "rejected"
+                unverified += v["verdict"] == "pending"
                 self.db.update_finding(rid, f["code"], **fields)
-                log("check" if v["verdict"] == "confirmed" else "info",
-                    f"{f['code']} {v['verdict']}: {f['title'][:120]}")
+                log({"confirmed": "check", "rejected": "info"}.get(v["verdict"], "warn"),
+                    f"{f['code']} {'NOT verified' if v['verdict'] == 'pending' else v['verdict']}: {f['title'][:120]}")
             head = pr_review.must(sc["target"], "rev-parse", "HEAD")
             fixed_n = 0
             for f in fixing:
@@ -833,7 +892,8 @@ class Runner:
             new, _ = self._add_findings(rid, sc, res["missed"], r, ctx, rnd, verified=True)
             rnd["engine"] = res["engine"]
             self._pr_save(rid, ctx)
-            return (f"{res['engine']}: {len(items) - rejected} confirmed, {rejected} rejected"
+            return (f"{res['engine']}: {len(items) - rejected - unverified} confirmed, {rejected} rejected"
+                    + (f", {unverified} not verified (no verdict)" if unverified else "")
                     + (f", {fixed_n}/{len(fixing)} fixes confirmed" if fixing else "")
                     + (f", {len(new)} missed must-fix finding(s) added" if new else ""))
 
@@ -878,6 +938,7 @@ class Runner:
                         if f["status"] != "accepted":
                             self.db.update_finding(rid, f["code"], status="accepted", decided_by="auto")
                     self._round(ctx, r + 1)["fixing"] = [f["code"] for f in todo]
+                    self._open_round(rid, r + 1)
                     reason = f"round {r + 1}: fixing {', '.join(f['code'] for f in todo)}"
             if action != "fix":
                 ctx["stop_reason"], ctx["stop_action"] = reason, action

@@ -295,6 +295,7 @@ def pr_get(rid: str) -> dict:
     pr["findings"] = [{**f, "frozen": runner_mod.pr_review.frozen(sc, f["file"])} for f in db.findings(rid)]
     pr["result"] = r["result"]
     pr["active"] = runner.active == rid
+    pr["fix"] = runner.pr_fix_info(rid)
     pr["stat"] = r["context"]["pr"].get("stat", "")
     pr["files"] = r["context"]["pr"].get("files", [])
     return pr
@@ -308,6 +309,12 @@ def pr_decide(rid: str, body: PRDecisionsBody) -> dict:
 @app.post("/api/pr/reviews/{rid}/continue")
 def pr_continue(rid: str, body: PRContinueBody) -> dict:
     _guard(runner.pr_continue, rid, body.action)
+    return {"ok": True}
+
+
+@app.post("/api/pr/reviews/{rid}/fix")
+def pr_fix_more(rid: str) -> dict:
+    _guard(runner.pr_fix_more, rid)
     return {"ok": True}
 
 

@@ -502,7 +502,7 @@ async function viewReview() {
     ${decided ? "" : `<div class="field"><label for="rvNote">Note (optional)</label><span class="hint">Saved with your decision.</span><textarea id="rvNote" rows="2"></textarea></div>
     <div class="row"><button class="btn primary" id="rvApprove">Approve: ready to push</button><button class="btn danger" id="rvReject">Reject</button>
       <span class="muted small">Want a change first? Edit and commit on the branch yourself, or use "Re-run from" in Live progress.</span></div>`}
-    <h4>Review it like a pull request first</h4><p class="small muted">Kiro reviews the branch with pull-request severities, Claude verifies each finding, and Kiro fixes the critical and major ones on this branch (at most 2 rounds). Do this before you approve, so the PR does not come back with must-fix comments.</p>
+    <h4>Review it like a pull request first</h4><p class="small muted">Kiro reviews the branch with pull-request severities, Claude verifies each finding, and Kiro fixes the critical and major ones on this branch, in a limited number of rounds. Do this before you approve, so the PR does not come back with must-fix comments.</p>
     <div class="row"><button class="btn" id="rvPR" ${S.ov.active_run ? "disabled" : ""}>PR review of ${esc(d.branch)}</button></div>`;
   $("#rvPR").onclick = () => openPR(null, { repo: S.story.summary.repo, base: d.base });
   if (decided) return;
@@ -640,7 +640,8 @@ async function refreshRun() {
   const justFinished = S.activeRun === r.id && !r.active;
   S.activeRun = r.active ? r.id : (S.activeRun === r.id ? null : S.activeRun);
   // Re-draw the findings only when the run moved on, so triage choices not yet saved survive.
-  if (S.prView?.rid === r.id && (r.active || S.prData?.status !== r.status)) renderPRResult(r.id).catch(() => {});
+  const sig = `${r.status}|${r.steps.map((s) => s.status).join(",")}`;
+  if (S.prView?.rid === r.id && sig !== S.prSig) { S.prSig = sig; renderPRResult(r.id).catch((e) => toast(`Could not refresh the findings: ${e.message}`)); }
   if (!r.active) {
     loadOverview();
     if (!isPR && S.story?.summary.id === r.story_id) {
@@ -750,7 +751,9 @@ async function renderPRStart() {
     const info = t.repos.find((r) => r.repo === $("#prRepo").value) || {};
     store.set("prRepo", info.repo || "");
     $("#prRepoInfo").textContent = info.ok ? `On ${info.branch}: ${info.ahead} commit(s) since ${info.base.name} @ ${info.base.sha.slice(0, 10)}${info.dirty_count ? `, ${info.dirty_count} uncommitted file(s)` : ""}${info.on_mainline ? ". This is the mainline: review only." : ""}` : info.error || "";
+    const seq = (check.seq = (check.seq || 0) + 1);
     const r = await api("/api/pr/preflight", { method: "POST", body: JSON.stringify(body()) }).catch((e) => ({ ok: false, errors: [e.message] }));
+    if (seq !== check.seq) return;              // a newer check started: this answer is for old inputs
     const sc = r.scope;
     $("#prPre").innerHTML = (r.errors.length ? r.errors.map((e) => `<li class="bad"><span class="ic">✗</span><div>${esc(e)}</div></li>`).join("") : "")
       + (sc ? `<li class="ok"><span class="ic">✓</span><div><b>${sc.files.length} changed file(s)</b> on <code>${esc(sc.branch)}</code> against ${esc(sc.base_name)} @ ${esc(sc.base.slice(0, 10))}${sc.story ? ` · story ${esc(sc.story)}` : ""}<span class="fix">${esc(sc.files.slice(0, 12).map((f) => f.path).join(", "))}${sc.files.length > 12 ? " …" : ""}${sc.skipped.length ? ` · not reviewed (generated): ${esc(sc.skipped.join(", "))}` : ""}</span></div></li>` : "")
@@ -795,7 +798,9 @@ async function renderPRResult(rid) {
       </tbody></table></div>` : `<p class="muted">${running ? "No findings yet. Kiro is reviewing; watch Live progress." : "No findings."}</p>`}
     ${editable && rows.length ? `<div class="row"><button class="btn" id="prSave">Save decisions</button>
       ${waiting ? `<button class="btn primary" id="prFix">Save and fix accepted (round ${nextRound} of ${p.max_rounds})</button><button class="btn" id="prFinish">Save and finish</button>` : ""}
-      <span class="small muted" id="prMsg"></span></div>` : ""}
+      ${p.status === "completed" && p.fix?.can_fix ? `<button class="btn primary" id="prFixMore">Save and fix accepted (round ${p.fix.round} of ${p.fix.max_rounds})</button>` : ""}
+      <span class="small muted" id="prMsg"></span></div>
+      ${p.status === "completed" && !p.fix?.can_fix && p.findings.some((f) => f.status === "accepted") ? `<div class="callout warn"><b>Kiro cannot fix the accepted findings here:</b> ${esc(p.fix?.why || "")}.</div>` : ""}` : ""}
     ${p.status === "completed" ? `<h4>Summary for the pull request</h4><p class="small muted">Paste it into the PR description so reviewers see what was checked, fixed and decided.</p><div class="row"><button class="btn" id="prCopy">Copy as Markdown</button></div>` : ""}
     <details class="box"><summary>Files in this change (${(p.files || []).length})</summary><pre class="diff">${esc(p.stat || "")}</pre></details>`;
   $("#prNew").onclick = (e) => { e.preventDefault(); S.prView = { rid: null }; store.set("pr", ""); renderPR(); };
@@ -817,6 +822,10 @@ async function renderPRResult(rid) {
   if ($("#prSave")) $("#prSave").onclick = () => go2(null);
   if ($("#prFix")) $("#prFix").onclick = () => go2("fix");
   if ($("#prFinish")) $("#prFinish").onclick = () => go2("finish");
+  if ($("#prFixMore")) $("#prFixMore").onclick = async () => {
+    try { await save(); await api(`/api/pr/reviews/${rid}/fix`, { method: "POST" }); openRun(rid); await renderPRResult(rid); }
+    catch (e) { const m = $("#prMsg"); if (m) m.textContent = e.message; toast(e.message, 9000); }
+  };
   if ($("#prCopy")) $("#prCopy").onclick = async () => {
     const { markdown } = await api(`/api/pr/reviews/${rid}/report`);
     try { await navigator.clipboard.writeText(markdown); toast("Copied. Paste it into the pull request description."); } catch { toast("Copy failed."); }

@@ -23,7 +23,10 @@ base_ref: $4
 - Only change the files listed under "allowed" (the files this pull request already changes). You may also add or change test files and fixtures (under `test/`, `tests/` or named `*.test.*`) to cover a fix. Changing any other file makes the harness reject the commit. If a finding cannot be fixed inside these files, do not fix it: report it in `not_fixed` with the reason.
 - When a fix changes behavior, add or update a test that fails without the fix.
 - Follow the steering rules (`engineering-standards.md`, `testing.md`, `infra.md`, `project-context.md`). Keep the change minimal: no refactors, renames or formatting changes beyond what the findings need.
-- Check your work: run the target repository's tests and linters the way the steering files say (for a code repository, `npm test`, `npm run lint`, `npm run build` and `npm run format:check` in that repository). Fix what you broke. Do not run `npm run synth` against AWS or any deploy.
+- Check your work before you commit, then fix what you broke:
+  - In a code repository (`project-mep-AWS-Infrastructure` or `project-mep-AWS-Code`): `npm test`, `npm run lint`, `npm run build` and `npm run format:check` in that repository.
+  - In the planning repository (the repository root): run the `user-stories/scripts/check-*.sh` scripts you touched or that read the files you changed, and their tests under `user-stories/scripts/tests/`. There is no `package.json` there.
+  - The harness runs `scripts/validate.sh` after your commit in either case. Do not run `npm run synth` against AWS or any deploy.
 - Commit once:
   - Run `git status --porcelain`. Stage every file you changed by explicit path with `git add <path>`. Never use `git add -A`, `git add .` or `git commit -a`.
   - Run `git diff --cached --name-only` and confirm only files you changed for these findings are staged.
