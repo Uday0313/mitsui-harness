@@ -7230,11 +7230,11 @@
         "When several catalog entries for the requested vendor and platform qualify, the palo-alto-config helper shall select the entry with the highest applicable minimum version.",
         "If no catalog entry qualifies or the best match is ambiguous, then the palo-alto-config helper shall refuse with the existing non-zero exit code.",
         "When run in dry-run mode with PAN-OS 11.2.10-h7 against a catalog of 754a6372 (PANOS 4.1.2+), 9612cbed (PANOS 4.1.2+ (GUI)) and 5fb390ba (PANOS 7.0+), the palo-alto-config helper shall exit 0, select 5fb390ba, and record the full version 11.2.10-h7 in the evidence file.",
-        "The regression test using those three catalog entries shall pass under npm test with global coverage at or above 80 percent."
+        "When npm test runs, the test test/scripts/palo-alto-config/device-type.test.ts shall fail before the fix and pass after it, with global coverage at or above 80 percent."
       ],
       "atomic": true,
       "consequence": "recommendation",
-      "data_class": "internal",
+      "data_class": "confidential",
       "dependencies": [
         "F03-S03"
       ],
@@ -7244,11 +7244,11 @@
       "level": "pbi",
       "maturity": "drafted",
       "open_questions": [],
-      "parent": null,
+      "parent": "F03-S03",
       "problems": [
         "scope names 7 file(s) not in the codebase: project-mep-AWS-Infrastructure/scripts/palo-alto-config/device-type.ts, project-mep-AWS-Infrastructure/scripts/palo-alto-config/run.ts, project-mep-AWS-Infrastructure/scripts/palo-alto-config/types.ts"
       ],
-      "review": "light",
+      "review": "full",
       "scope": {
         "areas": [
           "scripts/palo-alto-config",
@@ -7271,12 +7271,15 @@
         "Tests run first and must fail before the fix; no coverage exclusions.",
         "Dry run only; the agent runs no AWS CLI call that changes resources and does not deploy.",
         "New files under scripts/ need the story-id header comment; log through the structured JSON logger, not console.log.",
-        "Unblocks the F03-S05 handoff of the Palo Alto config to Matt, which stays a person's action."
+        "Unblocks the F03-S05 handoff (F03-S05.3 and F03-S05.4) of the Palo Alto config to Matt, which stays a person's action."
+      ],
+      "sources": [
+        "F03-S03"
       ],
       "status": "drafted",
       "title": "Fix Palo Alto VPN template selection for PAN-OS version ranges",
       "user_story": "As a network engineer preparing the Palo Alto handoff, I want the helper to match PANOS and PAN-OS catalog labels against version minimums, so that a dry run with the installed version 11.2.10-h7 picks the right template instead of failing with no-device-type.",
-      "validation_tier": "light",
+      "validation_tier": "standard",
       "work_type": "bug-fix"
     }
   },
