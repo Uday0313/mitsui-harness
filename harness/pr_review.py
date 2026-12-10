@@ -62,10 +62,17 @@ SEVERITIES = ("critical", "major", "minor", "nit")
 BLOCKING = frozenset({"critical", "major"})
 CATEGORIES = ("correctness", "security", "reliability", "tests", "infrastructure", "performance",
               "maintainability", "documentation", "acceptance", "validator")
-MAX_FIX_ROUNDS = max(0, min(3, int(os.getenv("PR_REVIEW_MAX_ROUNDS", "2"))))
-CHUNK_CHARS = int(os.getenv("PR_REVIEW_CHUNK_CHARS", "45000"))
+def _env_num(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, "") or default)
+    except ValueError:
+        return default
+
+
+MAX_FIX_ROUNDS = max(0, min(3, int(_env_num("PR_REVIEW_MAX_ROUNDS", 2))))
+CHUNK_CHARS = int(_env_num("PR_REVIEW_CHUNK_CHARS", 45000))
 FILE_CAP = 30_000            # one file's diff larger than this is cut; the agent reads the file
-VERIFY_TIMEOUT = float(os.getenv("PR_VERIFY_TIMEOUT", "1800"))
+VERIFY_TIMEOUT = _env_num("PR_VERIFY_TIMEOUT", 1800)
 
 # Generated or vendored paths: listed by name, never sent as diff text.
 GENERATED = re.compile(r"(^|/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|cdk\.out/|node_modules/|"
@@ -101,8 +108,11 @@ def must(target: str, *args: str) -> str:
 
 def changed_paths(target: str) -> List[str]:
     """Uncommitted paths (tracked and untracked) from `git status`."""
-    out = subprocess.run(["git", "-C", target, "status", "--porcelain", "-uall"], capture_output=True,
-                         text=True, encoding="utf-8", errors="replace").stdout
+    r = subprocess.run(["git", "-C", target, "status", "--porcelain", "-uall"], capture_output=True,
+                       text=True, encoding="utf-8", errors="replace")
+    if r.returncode != 0:                      # never read a failing git as a clean tree
+        raise PRReviewError(f"git status failed in {target}: {r.stderr.strip()[:300]}")
+    out = r.stdout
     paths = []
     for line in out.splitlines():
         if not line.strip():
@@ -150,7 +160,8 @@ def target_info(repo: str) -> dict:
     branch = current_branch(target)
     base = suggest_base(target)
     dirty = changed_paths(target)
-    ahead = git(target, "rev-list", "--count", f"{base['sha']}..HEAD")[1].strip() if base["sha"] else "0"
+    code, ahead = git(target, "rev-list", "--count", f"{base['sha']}..HEAD") if base["sha"] else (0, "0")
+    ahead = ahead.strip() if code == 0 and ahead.strip().isdigit() else "0"
     return {"repo": repo, "ok": True, "branch": branch, "head": must(target, "rev-parse", "HEAD"),
             "base": base, "ahead": int(ahead or 0), "dirty": dirty[:50], "dirty_count": len(dirty),
             "on_mainline": branch in ("main", "master", "HEAD"),
@@ -278,8 +289,8 @@ def same_issue(a: dict, b: dict) -> bool:
     if (a.get("file") or "") != (b.get("file") or ""):
         return False
     an, bn = _norm(a.get("anchor", "")), _norm(b.get("anchor", ""))
-    if an and an == bn:
-        return True
+    if an and bn:
+        return an == bn and (a.get("category") or "") == (b.get("category") or "")
     return difflib.SequenceMatcher(None, _norm(a.get("title", "")), _norm(b.get("title", ""))).ratio() >= 0.8
 
 
@@ -614,11 +625,24 @@ def is_blocking(f: dict) -> bool:
             and f.get("verification") != "rejected" and not f.get("late"))
 
 
+STORY_FILE = re.compile(r"^user-stories/features/[^/]+/stories/[^/]+\.md$")
+
+
+def human_owned(sc: Optional[dict], path: Optional[str]) -> bool:
+    """Story files record human decisions (status, approvals, gates): a finding there is never
+    fixed automatically, only when a person accepts it."""
+    return bool(sc and path and sc.get("repo") == "planning" and STORY_FILE.match(path))
+
+
 def to_fix(findings: List[dict], auto: bool, sc: Optional[dict] = None) -> List[dict]:
-    """What a fix round works on: accepted findings, plus (auto mode) every open blocking one.
-    Findings in frozen harness files (answer key) are never given to the fix agent."""
+    """What a fix round works on: accepted findings, plus (auto mode) every open blocking one
+    outside human-owned story files. Findings in frozen harness files (answer key) are never
+    given to the fix agent."""
+    def auto_ok(f: dict) -> bool:
+        return (auto and f.get("status") in ("open", "reopened") and is_blocking(f)
+                and not human_owned(sc, f.get("file")))
     return [f for f in findings if f.get("verification") != "rejected" and not (sc and frozen(sc, f.get("file"))) and
-            (f.get("status") == "accepted" or (auto and f.get("status") in ("open", "reopened") and is_blocking(f)))]
+            (f.get("status") == "accepted" or auto_ok(f))]
 
 
 def next_action(round_no: int, max_rounds: int, open_now: int, open_before: Optional[int],

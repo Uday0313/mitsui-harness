@@ -141,6 +141,18 @@ class Findings(unittest.TestCase):
                                 auto=True, sc=sc)
         self.assertEqual([f["file"] for f in todo], ["user-stories/x.md"])
 
+    def test_different_anchors_are_different_issues(self):
+        a = {"file": "a.ts", "category": "reliability", "anchor": "catch (e) {}", "title": "Error is swallowed here"}
+        b = {"file": "a.ts", "category": "reliability", "anchor": "await write(x)", "title": "Error is swallowed here too"}
+        self.assertFalse(pr_review.same_issue(a, b))
+
+    def test_story_files_are_never_auto_fixed(self):
+        sc = {"target": ROOT, "repo": "planning"}
+        f = {"severity": "major", "status": "open", "verification": "confirmed",
+             "file": "user-stories/features/F04-x/stories/F04-S07-y.md"}
+        self.assertEqual(pr_review.to_fix([f], auto=True, sc=sc), [])
+        self.assertEqual(len(pr_review.to_fix([{**f, "status": "accepted"}], auto=True, sc=sc)), 1)
+
     def test_severity_is_coerced_to_the_scale(self):
         for raw, want in (("CRITICAL", "critical"), ("Blocking", "major"), ("must fix", "major"),
                           ("low", "minor"), ("whatever", "minor"), ("nit", "nit")):
@@ -363,6 +375,21 @@ class StudioRuns(unittest.TestCase):
         self.assertEqual(f["F01"]["status"], "reopened")
         self.assertEqual([c[1] for c in kiro.calls].count("pr_fix"), 1)  # no second round
         self.assertEqual({s["name"]: s["status"] for s in self.db.steps(rid)}["fix_2"], "skipped")
+
+    def test_a_fix_without_a_verifier_verdict_is_not_closed(self):
+        kiro = FakeKiro(self.repo)        # Kiro claims F01 resolved
+
+        def verifier(prompt, cwd, **kw):
+            text, usage = FakeVerifier()(prompt, cwd)
+            data = json.loads(prompts.extract(text, "VERDICTS"))
+            data["fixes"] = []            # no verdict on the fix
+            return "<<<VERDICTS>>>\n" + json.dumps(data) + "\n<<<END VERDICTS>>>", usage
+
+        rid = self.run_review(kiro, verifier, max_rounds=1)
+        f = self.by_code(rid)["F01"]
+        self.assertEqual(f["status"], "reopened")
+        self.assertIn("no verdict", f["verify_note"])
+        self.assertEqual(self.db.pr_review(rid)["verdict"], "blocked")
 
     def test_round_cap_is_hard(self):
         kiro = FakeKiro(self.repo)

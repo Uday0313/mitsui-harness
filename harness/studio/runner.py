@@ -800,12 +800,12 @@ class Runner:
             fixed_n = 0
             for f in fixing:
                 v = res["fixed"].get(f["code"])
-                ok = v["fixed"] if v else f["code"] in rnd.get("claimed_resolved", [])
+                ok = bool(v and v["fixed"])        # only the independent verifier can close a finding
                 fixed_n += ok
+                note = v["reason"] if v else ("the verifier returned no verdict for this fix"
+                                              + ("; Kiro claims it is resolved" if f["code"] in rnd.get("claimed_resolved", []) else ""))
                 self.db.update_finding(rid, f["code"], status="fixed" if ok else "reopened",
-                                       fixed_in=head if ok else None, last_round=r,
-                                       verify_note=(v or {}).get("reason") or ("Kiro reports it resolved" if ok else
-                                                                              "not confirmed as fixed"))
+                                       fixed_in=head if ok else None, last_round=r, verify_note=note)
                 log("check" if ok else "warn", f"{f['code']} {'fixed' if ok else 'NOT fixed'}: {f['title'][:120]}")
             fix_files = set(rnd.get("files", []))
             for m in res["missed"]:
@@ -838,14 +838,22 @@ class Runner:
                 return None
             if action == "fix":
                 todo = pr_review.to_fix(findings, auto=opts["auto_fix"] and decision != "fix", sc=sc)
-                for f in findings:
-                    if pr_review.is_blocking(f) and pr_review.frozen(sc, f["file"]) and f["status"] != "accepted":
-                        self.db.update_finding(rid, f["code"], verify_note=(f["verify_note"] or "") +
-                                               " | frozen harness file (answer key): Kiro may not edit it; fix it yourself")
-                if any(pr_review.frozen(sc, f["file"]) for f in findings if f["status"] == "accepted"):
-                    log("warn", "accepted findings in frozen harness files are left for a person: Kiro may not edit them")
+                frozen_open = [f for f in findings if pr_review.is_blocking(f) and pr_review.frozen(sc, f["file"])]
+                human_open = [f for f in findings if pr_review.is_blocking(f) and pr_review.human_owned(sc, f["file"])
+                              and f["status"] != "accepted"]
+                for f, why in [(f, "frozen harness file (answer key): Kiro may not edit it; fix it yourself")
+                               for f in frozen_open] + [(f, "story file: a person decides; accept it to have Kiro fix it")
+                                                        for f in human_open]:
+                    if why not in (f["verify_note"] or ""):
+                        self.db.update_finding(rid, f["code"], verify_note=((f["verify_note"] or "") + " | " + why).lstrip(" |"))
                 if not todo:
-                    action, reason = "finish", "nothing accepted to fix"
+                    left = [f["code"] for f in frozen_open + human_open]
+                    action, reason = "finish", (
+                        f"{len(left)} must-fix finding(s) ({', '.join(left)}) need a person: "
+                        + ("in frozen harness files Kiro may not edit" if frozen_open else "")
+                        + (" and " if frozen_open and human_open else "")
+                        + ("in story files, which are never fixed automatically" if human_open else "")
+                        if left else "nothing accepted to fix")
                 else:
                     for f in todo:
                         if f["status"] != "accepted":

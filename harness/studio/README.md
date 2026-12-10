@@ -91,6 +91,8 @@ live in `harness/pr_review.py` and `.kiro/prompts/pr_review.md`, `pr_verify.md`,
 - **Scoped re-review:** fix rounds re-review only the fix diff. A new finding outside the fix diff is recorded as *late* and never blocks.
 - **No-progress stop:** a round that does not reduce the open critical/major count stops the loop (*stalled*).
 - **Settled decisions carry over:** a human decision (won't fix with a reason, false positive, deferred) is saved by fingerprint. It is passed to later reviews of the branch as settled, and re-applied when the same issue comes back in other words.
+- **Never fixed automatically:** frozen harness files (answer key), which Kiro may not edit, and story files (`user-stories/features/*/stories/*.md`), which record your decisions. Findings there are left for you; accept a story-file finding to have Kiro fix it.
+- **Only the verifier closes a finding:** a fix counts only when Claude confirms it. Kiro saying "resolved" is not enough.
 - **What blocks:** only verified critical and major findings. Minor and nit findings are recorded and shown but never block.
 
 **harness-db** keeps each review in `pr_reviews` (repo, branch, base, options, rounds, verdict and

@@ -766,6 +766,7 @@ async function renderPRStart() {
 
 async function renderPRResult(rid) {
   const p = await api(`/api/pr/reviews/${encodeURIComponent(rid)}`);
+  if (S.prView?.rid !== rid) return;            // the user opened something else meanwhile
   S.prData = p;
   const c = p.counts || {}, waiting = p.status === "awaiting_review", running = p.active || ["queued", "running"].includes(p.status);
   const vkey = running ? "pending" : p.status === "completed" ? p.verdict : waiting ? "pending" : null;
