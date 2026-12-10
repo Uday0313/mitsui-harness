@@ -6,7 +6,7 @@ tier: build
 executor: agent
 owner: Venkat
 repo: project-mep-AWS-Code
-status: ready
+status: done
 sow: D3
 due: 2026-11-25
 blocked_by: []
@@ -55,3 +55,4 @@ PR with passing tests and a screenshot of the test alarm email.
 - 2026-11-19: repo moved to project-mep-AWS-Code (ADR 0002: project infrastructure lives with the project)
 - 2026-12-03: Alarm distribution list received (InfoSec Q9): AWSMEP-Management@mitsui-ep.com, set in `alarm_distribution_list`.
 - 2026-12-07: AC1 updated after review: added the row-count Lambda Errors alarm, and the DMS failure alert moved from a DMS event subscription to an EventBridge rule (AWS recommends EventBridge for DMS 3.4.5 and later; DMS Serverless replications are not a DMS event subscription source type). Pending: EventBridge pattern checked against a real sandbox failure event, `make test-alarm` run, email receipt screenshot. Baseline KMS key grant for `cloudwatch.amazonaws.com` and `events.amazonaws.com` goes in a separate Infrastructure PR.
+- 2026-12-10: done (approved in Studio)
