@@ -7222,6 +7222,60 @@
       "user_story": "As a platform engineer, I want the shared KMS key policy to grant scoped access to S3 Tables maintenance and to the alert-notification services, so that POC table buckets and load and pipeline failure notifications stay encrypted with the customer-managed key.",
       "validation_tier": "standard",
       "work_type": "cdk-infrastructure"
+    },
+    "fix-palo-alto-vpn-template-selection-for-pan-os-version-rang": {
+      "acceptance_criteria": [
+        "The palo-alto-config helper shall recognize PANOS and PAN-OS as equivalent prefixes in the AWS catalog Software field.",
+        "The palo-alto-config helper shall compare version components numerically, using only the numeric version core (11.2.10 for 11.2.10-h7) for the minimum-version comparison.",
+        "When several catalog entries for the requested vendor and platform qualify, the palo-alto-config helper shall select the entry with the highest applicable minimum version.",
+        "If no catalog entry qualifies or the best match is ambiguous, then the palo-alto-config helper shall refuse with the existing non-zero exit code.",
+        "When run in dry-run mode with PAN-OS 11.2.10-h7 against a catalog of 754a6372 (PANOS 4.1.2+), 9612cbed (PANOS 4.1.2+ (GUI)) and 5fb390ba (PANOS 7.0+), the palo-alto-config helper shall exit 0, select 5fb390ba, and record the full version 11.2.10-h7 in the evidence file.",
+        "The regression test using those three catalog entries shall pass under npm test with global coverage at or above 80 percent."
+      ],
+      "atomic": true,
+      "consequence": "recommendation",
+      "data_class": "internal",
+      "dependencies": [],
+      "effort": "S",
+      "id": "fix-palo-alto-vpn-template-selection-for-pan-os-version-rang",
+      "intent": "The F03-S03 download helper selects the correct Palo Alto VPN template for PAN-OS versions such as 11.2.10-h7, so the F03-S05 config handoff is unblocked.",
+      "level": "pbi",
+      "maturity": "drafted",
+      "open_questions": [],
+      "parent": null,
+      "problems": [
+        "scope names 7 file(s) not in the codebase: project-mep-AWS-Infrastructure/scripts/palo-alto-config/device-type.ts, project-mep-AWS-Infrastructure/scripts/palo-alto-config/run.ts, project-mep-AWS-Infrastructure/scripts/palo-alto-config/types.ts"
+      ],
+      "review": "light",
+      "scope": {
+        "areas": [
+          "scripts/palo-alto-config",
+          "test/scripts/palo-alto-config"
+        ],
+        "files": [
+          "project-mep-AWS-Infrastructure/scripts/palo-alto-config/device-type.ts",
+          "project-mep-AWS-Infrastructure/scripts/palo-alto-config/run.ts",
+          "project-mep-AWS-Infrastructure/scripts/palo-alto-config/types.ts",
+          "project-mep-AWS-Infrastructure/scripts/palo-alto-config/evidence.ts",
+          "project-mep-AWS-Infrastructure/test/scripts/palo-alto-config/device-type.test.ts",
+          "project-mep-AWS-Infrastructure/test/scripts/palo-alto-config/run.test.ts",
+          "project-mep-AWS-Infrastructure/test/scripts/palo-alto-config/fixtures/device-types.json"
+        ],
+        "functions": []
+      },
+      "ship_notes": [
+        "Repo is project-mep-AWS-Infrastructure; the story changes only that repository.",
+        "Do not change package.json scripts, jest config or other protected quality-gate files (protected-1, commands_scripts-1).",
+        "Tests run first and must fail before the fix; no coverage exclusions.",
+        "Dry run only; the agent runs no AWS CLI call that changes resources and does not deploy.",
+        "New files under scripts/ need the story-id header comment; log through the structured JSON logger, not console.log.",
+        "Unblocks the F03-S05 handoff of the Palo Alto config to Matt, which stays a person's action."
+      ],
+      "status": "drafted",
+      "title": "Fix Palo Alto VPN template selection for PAN-OS version ranges",
+      "user_story": "As a network engineer preparing the Palo Alto handoff, I want the helper to match PANOS and PAN-OS catalog labels against version minimums, so that a dry run with the installed version 11.2.10-h7 picks the right template instead of failing with no-device-type.",
+      "validation_tier": "light",
+      "work_type": "bug-fix"
     }
   },
   "not_decomposed": [],
