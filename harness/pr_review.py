@@ -256,7 +256,8 @@ def scope(repo: str, base: Optional[str] = None, include_uncommitted: bool = Tru
     return {"repo": repo, "target": target, "branch": branch, "base_name": base_name, "base": base_sha,
             "head": head, "include_uncommitted": include_uncommitted, "story": story_from_branch(branch),
             "files": change["files"], "skipped": change["skipped"], "stat": change["stat"],
-            "chunks": len(change["chunks"]), "dirty": changed_paths(target)}
+            "chunks": len(change["chunks"]), "dirty": changed_paths(target),
+            "mixed": mixed_scope(repo, target, base_sha, story_from_branch(branch), change["files"])}
 
 
 def change_chunks(sc: dict) -> List[str]:
@@ -726,6 +727,47 @@ def human_owned(sc: Optional[dict], path: Optional[str]) -> bool:
     """Story files record human decisions (status, approvals, gates): a finding there is never
     fixed automatically, only when a person accepts it."""
     return bool(sc and path and sc.get("repo") == "planning" and STORY_FILE.match(path))
+
+
+HARNESS_PATH = re.compile(r"^(harness/|\.kiro/|HARNESS\.md$)")
+STORY_ID = re.compile(r"\b(F\d\d-S\d\d)\b", re.I)
+
+
+def change_group(repo: str, path: str) -> str:
+    """What a changed planning-repository file belongs to: the harness, one story's record, a
+    submodule pointer, or other planning work. Code repositories are one group."""
+    if repo != "planning":
+        return "code"
+    if HARNESS_PATH.match(path):
+        return "harness"
+    if STORY_FILE.match(path):
+        m = STORY_ID.search(path)
+        return f"story {m.group(1).upper()}" if m else "planning"
+    if path.startswith("project-mep-"):
+        return "submodule pointer"
+    return "planning"
+
+
+def mixed_scope(repo: str, target: str, base: str, story: Optional[str], files: List[dict]) -> Optional[dict]:
+    """None when the change is one piece of work; otherwise the groups it mixes, each with its
+    files and the commits that touch them, so a person can split the branch. A story branch
+    may carry its own story's record."""
+    groups: Dict[str, List[str]] = {}
+    for f in files:
+        g = change_group(repo, f["path"])
+        if story and g == f"story {story}":
+            continue
+        groups.setdefault(g, []).append(f["path"])
+    if len(groups) < 2:
+        return None
+    out = {}
+    for g, paths in groups.items():
+        log_ = git(target, "log", "--format=%h %s", f"{base}..HEAD", "--", *paths)[1]
+        out[g] = {"files": paths, "commits": [line for line in log_.splitlines() if line.strip()][:20]}
+    return {"groups": out,
+            "note": (f"this change mixes {len(out)} pieces of work ({', '.join(out)}); a pull request should carry "
+                     "one. Split the branch so each piece has its own PR. Review-only still works; fix rounds are "
+                     "refused, so Kiro does not commit more onto the mixed branch")}
 
 
 def to_fix(findings: List[dict], auto: bool, sc: Optional[dict] = None) -> List[dict]:

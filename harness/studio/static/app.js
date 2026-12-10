@@ -509,7 +509,7 @@ async function viewReview() {
   const act = async (action) => {
     try {
       await api(`/api/runs/${i.id}/review`, { method: "POST", body: JSON.stringify({ action, note: $("#rvNote").value }) });
-      toast(action === "approve" ? "Approved and the story is marked done on the branch. Next: push and open a pull request." : "Rejected. The commits stay on the branch.");
+      toast(action === "approve" ? (S.story.summary.repo === "planning" ? "Approved and the story is marked done on the branch. Next: push and open a pull request." : `Approved. The story is marked done on its own branch record/${S.story.summary.id}. Next: push and open a pull request.`) : "Rejected. The commits stay on the branch.");
       await refreshStory(); refreshRun(); if (action === "approve") go("ship");
     } catch (e) { toast(e.message); }
   };
@@ -528,7 +528,8 @@ async function viewShip() {
     <h4>2. Open a pull request</h4>
     ${d.compare_url ? `<p><a href="${esc(d.compare_url)}" target="_blank" rel="noopener">Open a pull request for ${esc(d.branch)} ↗</a></p>` : `<p>Open a pull request for <code>${esc(d.branch)}</code> on the repository's web page.</p>`}
     <p class="muted small">A teammate reviews and merges it.${s.repo === "planning" ? " Planning changes go into <code>main</code>, which only accepts pull requests." : ""}</p>
-    ${d.record_cmd ? `<h4>3. After it is merged: record the new submodule version</h4><p class="muted small">Approving already set <code>status: done</code> in the story file here (when this repository was on a working branch). This command also commits the new submodule version.</p>${cmd(d.record_cmd)}`
+    ${d.record_branch ? `<h4>3. The story record has its own branch</h4><p class="muted small">Approving committed <code>status: done</code> for this story on <code>${esc(d.record_branch)}</code> in the planning repository, not on the branch you have checked out, so it never rides along in another pull request. Push it and open its own small pull request after the code PR is merged.</p>${cmd(d.record_push_cmd)}${d.record_compare_url ? `<p><a href="${esc(d.record_compare_url)}" target="_blank" rel="noopener">Open a pull request for ${esc(d.record_branch)} ↗</a></p>` : ""}` : ""}
+    ${d.record_cmd ? `<h4>${d.record_branch ? "4" : "3"}. After it is merged: record the new submodule version</h4><p class="muted small">Check out <code>${esc(d.record_branch || "a working branch")}</code> first; this command commits the new submodule version there.</p>${cmd(d.record_cmd)}`
       : `<h4>3. After it is merged</h4><p>Nothing more to do. Approving already set <code>status: done</code> in the story file and committed it on <code>${esc(d.branch)}</code>, so the pull request carries it.</p>`}`;
 }
 
@@ -757,6 +758,7 @@ async function renderPRStart() {
     const sc = r.scope;
     $("#prPre").innerHTML = (r.errors.length ? r.errors.map((e) => `<li class="bad"><span class="ic">✗</span><div>${esc(e)}</div></li>`).join("") : "")
       + (sc ? `<li class="ok"><span class="ic">✓</span><div><b>${sc.files.length} changed file(s)</b> on <code>${esc(sc.branch)}</code> against ${esc(sc.base_name)} @ ${esc(sc.base.slice(0, 10))}${sc.story ? ` · story ${esc(sc.story)}` : ""}<span class="fix">${esc(sc.files.slice(0, 12).map((f) => f.path).join(", "))}${sc.files.length > 12 ? " …" : ""}${sc.skipped.length ? ` · not reviewed (generated): ${esc(sc.skipped.join(", "))}` : ""}</span></div></li>` : "")
+      + (sc && sc.mixed ? `<li class="${r.ok ? "info" : "bad"}"><span class="ic">!</span><div><b>Mixed change: ${Object.keys(sc.mixed.groups).length} pieces of work on one branch</b>${mixedList(sc.mixed)}</div></li>` : "")
       + (sc && sc.frozen?.length ? `<li class="info"><span class="ic">!</span><div><b>${sc.frozen.length} frozen harness file(s)</b><span class="fix">Reviewed, but Kiro may not fix them (answer key): ${esc(sc.frozen.slice(0, 8).join(", "))}${sc.frozen.length > 8 ? " …" : ""}. Findings there are left for you.</span></div></li>` : "");
     $("#prStart").disabled = !r.ok;
     $("#prHint").textContent = r.ok ? "Runs in the background; watch it in Live progress." : "Fix the items marked ✗ first.";
@@ -772,10 +774,15 @@ async function renderPRStart() {
   check();
 }
 
+function mixedList(m) {
+  return `<ul class="small">${Object.entries(m.groups).map(([g, v]) => `<li><b>${esc(g)}</b>: ${esc(v.files.slice(0, 6).join(", "))}${v.files.length > 6 ? ` … (${v.files.length})` : ""}${v.commits.length ? `<br><span class="muted">commits: ${esc(v.commits.slice(0, 5).join(" · "))}</span>` : ""}</li>`).join("")}</ul>`;
+}
+
 async function renderPRResult(rid) {
   const p = await api(`/api/pr/reviews/${encodeURIComponent(rid)}`);
   if (S.prView?.rid !== rid) return;            // the user opened something else meanwhile
   S.prData = p;
+  const mixedBanner = p.mixed ? `<div class="callout warn"><b>This branch mixes ${Object.keys(p.mixed.groups).length} pieces of work.</b> A pull request should carry one; split the branch so each has its own PR. Kiro will not run fix rounds here.${mixedList(p.mixed)}</div>` : "";
   const c = p.counts || {}, waiting = p.status === "awaiting_review", running = p.active || ["queued", "running"].includes(p.status);
   const vkey = running ? "pending" : p.status === "completed" ? p.verdict : waiting ? "pending" : null;
   const vb = vkey ? VERDICT[vkey] : ["bad", `Review ${p.status}`, p.error || "Open Live progress to see why, then Resume."];
@@ -785,7 +792,7 @@ async function renderPRResult(rid) {
   $("#prBody").innerHTML = `
     <div class="row"><a href="#" id="prNew">← Start another review</a><span class="muted small">${esc(p.repo)} · <code>${esc(p.branch)}</code> against ${esc(p.base_name || "")} @ ${esc((p.base_ref || "").slice(0, 10))} · round ${Math.max(0, nextRound - 1)} of ${p.max_rounds} · <a href="#" id="prLog">open its log</a></span></div>
     <div class="banner ${vb[0]}" role="status"><div><div class="bt">${esc(waiting ? "Your turn: choose what to fix" : vb[1])}</div><div class="bd">${esc(waiting ? "Set each finding to \"fix it\", \"won't fix\" (with a reason), \"false positive\" or \"deferred\". Then fix the accepted ones in the next round, or finish." : (p.reason ? p.reason + ". " : "") + vb[2])}</div></div></div>
-    <div class="prcounts"><span class="sev critical">${c.critical ?? 0} critical</span><span class="sev major">${c.major ?? 0} major</span><span class="sev minor">${c.minor ?? 0} minor</span><span class="sev nit">${c.nit ?? 0} nit</span>
+    ${mixedBanner}<div class="prcounts"><span class="sev critical">${c.critical ?? 0} critical</span><span class="sev major">${c.major ?? 0} major</span><span class="sev minor">${c.minor ?? 0} minor</span><span class="sev nit">${c.nit ?? 0} nit</span>
       <span class="state done">${c.fixed ?? 0} fixed</span><span class="state waiting">${c.decided ?? 0} decided</span><span class="state">${c.rejected ?? 0} rejected as false positives</span></div>
     ${rows.length ? `<div class="tblwrap"><table class="findings"><thead><tr><th>Severity</th><th>Finding</th><th>Where</th><th>Checked by</th><th style="width:150px">Decision</th><th style="width:200px">Reason / note</th></tr></thead><tbody>
       ${rows.map((f) => { const dim = f.verification === "rejected" || ["fixed", "wont_fix", "false_positive", "deferred"].includes(f.status);

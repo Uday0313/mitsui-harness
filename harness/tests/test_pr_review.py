@@ -546,6 +546,67 @@ class StudioRuns(unittest.TestCase):
     def repo_branch(self):
         return sh(self.repo.dir, "git", "rev-parse", "--abbrev-ref", "HEAD")
 
+    def test_a_mixed_branch_is_flagged_and_fix_rounds_are_refused(self):
+        parent = tempfile.mkdtemp(prefix="pr-mixed-")
+        try:
+            sh(parent, "git", "init", "-q", "-b", "main")
+            write(parent, "README.md", "x\n")
+            commit(parent, "base")
+            sh(parent, "git", "checkout", "-qb", "harness/pr-review")
+            story = "user-stories/features/F04-daily/stories/F04-S07-load-alarms.md"
+            write(parent, story, "status: done\n")
+            commit(parent, "Record F04-S07 done", story)
+            write(parent, "harness/pr_review.py", "X = 1\n")
+            commit(parent, "harness work", "harness/pr_review.py")
+            files = [{"path": story, "status": "A"}, {"path": "harness/pr_review.py", "status": "A"}]
+            m = pr_review.mixed_scope("planning", parent, "main", None, files)
+            self.assertEqual(set(m["groups"]), {"harness", "story F04-S07"})
+            self.assertEqual(m["groups"]["story F04-S07"]["commits"][0].split(" ", 1)[1], "Record F04-S07 done")
+            # a story branch may carry its own record; code repositories are never split
+            self.assertIsNone(pr_review.mixed_scope("planning", parent, "main", "F04-S07",
+                                                    [files[0], {"path": "user-stories/x.md", "status": "A"}]))
+            self.assertIsNone(pr_review.mixed_scope("infra", parent, "main", None, files))
+        finally:
+            rmtree(parent)
+        real = pr_review.mixed_scope
+        pr_review.mixed_scope = lambda *a: {"groups": {"harness": {}, "story F04-S07": {}}, "note": "mixes 2"}
+        try:
+            errors, _ = self.runner.pr_preflight("tmp", "main", False, 2)
+            self.assertTrue(any("mixes 2" in e for e in errors))
+            errors, sc = self.runner.pr_preflight("tmp", "main", False, 0)
+            self.assertEqual(errors, [])
+            self.assertTrue(sc["mixed"])
+        finally:
+            pr_review.mixed_scope = real
+
+    def test_code_story_record_goes_to_its_own_branch(self):
+        parent = tempfile.mkdtemp(prefix="pr-record-")
+        real_root = self.runner_mod.ROOT
+        try:
+            rel = "user-stories/features/F04-daily/stories/F04-S07-load-alarms.md"
+            sh(parent, "git", "init", "-q", "-b", "main")
+            write(parent, rel, "---\nstatus: ready\n---\n# S07\n")
+            commit(parent, "base")
+            sh(parent, "git", "checkout", "-qb", "harness/pr-review")
+            write(parent, "harness/x.py", "X = 1\n")
+            commit(parent, "harness work")
+            head = sh(parent, "git", "rev-parse", "HEAD")
+            self.runner_mod.ROOT = parent
+            rid = self.db.create_run("F04-S07", "implementation")
+            self.db.set_context(rid, {})
+            out = self.runner._record_on_branch(rid, self.db.run(rid), "F04-S07", rel)
+            self.assertIn("record/F04-S07", out)
+            self.assertEqual(sh(parent, "git", "rev-parse", "HEAD"), head)            # your branch untouched
+            self.assertEqual(sh(parent, "git", "rev-parse", "--abbrev-ref", "HEAD"), "harness/pr-review")
+            self.assertEqual(sh(parent, "git", "status", "--porcelain"), "")
+            self.assertIn("status: done", sh(parent, "git", "show", f"record/F04-S07:{rel}"))
+            self.assertEqual(sh(parent, "git", "rev-list", "--count", "main..record/F04-S07"), "1")
+            self.assertEqual(sh(parent, "git", "worktree", "list").count("\n"), 0)   # temp worktree removed
+            self.assertEqual(self.db.run(rid)["context"]["record_branch"], "record/F04-S07")
+        finally:
+            self.runner_mod.ROOT = real_root
+            rmtree(parent)
+
     def test_manual_triage_fix(self):
         kiro, ver = FakeKiro(self.repo), FakeVerifier()
         rid = self.run_review(kiro, ver, auto_fix=False)

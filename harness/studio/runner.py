@@ -23,6 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import traceback
 from typing import Any, Dict, List, Optional, Tuple
@@ -71,6 +72,15 @@ def pr_steps(max_rounds: int) -> List[dict]:
 def _step_round(name: str) -> Tuple[str, int]:
     base, _, n = name.partition("_")
     return base, int(n) if n.isdigit() else 0
+
+
+def _set_done(path: str) -> None:
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    text = re.sub(r"^status:.*$", "status: done", text, count=1, flags=re.M)
+    text = text.rstrip("\n") + f"\n- {dt.date.today().isoformat()}: done (approved in Studio)\n"
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
 
 
 class Stopped(Exception):
@@ -277,6 +287,8 @@ class Runner:
             errors.append(f"{repo} has {len(sc['dirty'])} uncommitted file(s) ({', '.join(sc['dirty'][:5])}"
                           f"{' …' if len(sc['dirty']) > 5 else ''}). Fix rounds commit on this branch and must not mix "
                           "in your work: commit it locally first (no push needed), or choose 0 fix rounds to review only")
+        if max_rounds > 0 and sc.get("mixed"):
+            errors.append(f"{repo} on {sc['branch']}: {sc['mixed']['note']}. Choose 0 fix rounds to review only")
         frozen = [f["path"] for f in sc["files"] if f["status"] != "D" and pr_review.frozen(sc, f["path"])]
         sc["frozen"] = frozen
         return errors, sc
@@ -357,6 +369,8 @@ class Runner:
         why = ""
         if run["status"] != "completed":
             why = "the review has not finished"
+        elif sc.get("mixed"):
+            why = "the branch mixes " + ", ".join(sc["mixed"]["groups"]) + "; split it first"
         elif not accepted:
             why = "no finding is set to \"fix it\""
         elif not fixable:
@@ -547,29 +561,19 @@ class Runner:
 
         Planning story: committed on the story branch, in the same repository as the work.
         Code story: the story file lives in this (parent) repository while the work is in a
-        submodule, so the file is committed on the parent's current branch; it is skipped when
-        that is `main`/`master`, which only accepts pull requests. Returns a short description."""
+        submodule. It is committed on its own branch `record/<story>` (from origin/main), never on
+        whatever branch the parent has checked out, so a story record cannot ride along in an
+        unrelated pull request. Returns a short description."""
         sr = run_story.StoryRun.from_dict(run["context"]["story_run"])
         story = run_story.load_stories()[sr.sid]
         path = story["path"]
         rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
         if (story["meta"].get("status") or "").strip() == "done":
             return "already done"
-        if sr.target == ROOT:
-            run_story.resume(sr)                      # be on the story branch
-        else:
-            parent = run_story.git(ROOT, "rev-parse", "--abbrev-ref", "HEAD")[1].strip()
-            if parent in ("main", "master", "HEAD"):
-                note = (f"story file not updated: the parent repository is on {parent}. Check out a working "
-                        f"branch and set status: done in {rel}, or run record after the merge")
-                self.db.event(rid, "warn", note)
-                return note
-        with open(path, encoding="utf-8") as fh:
-            text = fh.read()
-        text = re.sub(r"^status:.*$", "status: done", text, count=1, flags=re.M)
-        text = text.rstrip("\n") + f"\n- {dt.date.today().isoformat()}: done (approved in Studio)\n"
-        with open(path, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(text)
+        if sr.target != ROOT:
+            return self._record_on_branch(rid, run, sr.sid, rel)
+        run_story.resume(sr)                          # be on the story branch
+        _set_done(path)
         for args in (("add", "--", rel), ("commit", "-m", f"Record {sr.sid} done", "--", rel)):
             code, out = run_story.git(ROOT, *args)
             if code != 0:
@@ -578,6 +582,50 @@ class Runner:
         sha = run_story.git(ROOT, "rev-parse", "--short", "HEAD")[1].strip()
         self.db.event(rid, "phase", f"story {sr.sid} marked done in {rel} (commit {sha})")
         return f"committed {sha}"
+
+    def _record_on_branch(self, rid: str, run: dict, sid: str, rel: str) -> str:
+        """Commit `status: done` for a code story on `record/<sid>` in a temporary worktree. The
+        branch you have checked out and your working tree are not touched."""
+        branch = f"record/{sid}"
+        exists = run_story.git(ROOT, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")[0] == 0
+        if pr_review.current_branch(ROOT) == branch:
+            raise ValueError(f"the parent repository has {branch} checked out; switch to another branch and approve again")
+        base = next((b for b in ("origin/main", "main", "origin/master", "master")
+                     if run_story.git(ROOT, "rev-parse", "--verify", "--quiet", f"{b}^{{commit}}")[0] == 0), None)
+        if not exists and not base:
+            raise ValueError("no main branch to start the record branch from")
+        tmp = tempfile.mkdtemp(prefix="record-")
+        wt = os.path.join(tmp, "wt")
+        add = ("worktree", "add", wt, branch) if exists else ("worktree", "add", "-b", branch, wt, base)
+        code, out = run_story.git(ROOT, *add)
+        if code != 0:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise ValueError(f"could not record {sid} as done: {out[:400]}")
+        ok = False
+        try:
+            dest = os.path.join(wt, rel)
+            if not os.path.exists(dest):              # the story is not on main yet: take your copy
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                shutil.copyfile(os.path.join(ROOT, rel), dest)
+            _set_done(dest)
+            for args in (("add", "--", rel), ("commit", "-m", f"Record {sid} done", "--", rel)):
+                code, out = run_story.git(wt, *args)
+                if code != 0:
+                    raise ValueError(f"could not record {sid} as done on {branch}: {out.strip()[:400]}")
+            sha = run_story.git(wt, "rev-parse", "--short", "HEAD")[1].strip()
+            ok = True
+        finally:
+            run_story.git(ROOT, "worktree", "remove", "--force", wt)
+            shutil.rmtree(tmp, ignore_errors=True)
+            run_story.git(ROOT, "worktree", "prune")
+            if not ok and not exists:
+                run_story.git(ROOT, "branch", "-D", branch)
+        ctx = run["context"]
+        ctx["record_branch"] = branch
+        self.db.set_context(rid, ctx)
+        self.db.event(rid, "phase", f"story {sid} marked done in {rel} on its own branch {branch} (commit {sha}); "
+                                    f"your checked-out branch was not changed")
+        return f"committed {sha} on {branch}"
 
     # --- thread ---------------------------------------------------------------------------
 

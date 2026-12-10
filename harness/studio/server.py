@@ -225,6 +225,9 @@ def diff(rid: str) -> dict:
             "push_cmd": ("git push -u origin " if target == ROOT else f"git -C {r['target_repo']} push -u origin ")
                         + r["branch"],
             "compare_url": _compare_url(target, r["branch"]),
+            "record_branch": r["context"].get("record_branch", ""),
+            "record_push_cmd": f"git push -u origin {r['context']['record_branch']}" if r["context"].get("record_branch") else "",
+            "record_compare_url": _compare_url(ROOT, r["context"]["record_branch"]) if r["context"].get("record_branch") else "",
             "record_cmd": ("uv run --with-requirements harness/drivers/requirements.txt python "
                            f"harness/run_story.py record {r['story_id']}") if target != ROOT else ""}
 
@@ -271,7 +274,7 @@ def pr_targets() -> dict:
 def pr_preflight(body: PRStartBody) -> dict:
     errors, sc = runner.pr_preflight(body.repo, body.base, body.include_uncommitted, body.max_rounds)
     return {"ok": not errors, "errors": errors,
-            "scope": {k: sc[k] for k in ("branch", "base_name", "base", "files", "skipped", "chunks", "story", "frozen")} if sc else None}
+            "scope": {k: sc[k] for k in ("branch", "base_name", "base", "files", "skipped", "chunks", "story", "frozen")} | {"mixed": sc.get("mixed")} if sc else None}
 
 
 @app.post("/api/pr/reviews")
@@ -296,6 +299,7 @@ def pr_get(rid: str) -> dict:
     pr["result"] = r["result"]
     pr["active"] = runner.active == rid
     pr["fix"] = runner.pr_fix_info(rid)
+    pr["mixed"] = sc.get("mixed")
     pr["stat"] = r["context"]["pr"].get("stat", "")
     pr["files"] = r["context"]["pr"].get("files", [])
     return pr
