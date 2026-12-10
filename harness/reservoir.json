@@ -7235,7 +7235,9 @@
       "atomic": true,
       "consequence": "recommendation",
       "data_class": "internal",
-      "dependencies": [],
+      "dependencies": [
+        "F03-S03"
+      ],
       "effort": "S",
       "id": "fix-palo-alto-vpn-template-selection-for-pan-os-version-rang",
       "intent": "The F03-S03 download helper selects the correct Palo Alto VPN template for PAN-OS versions such as 11.2.10-h7, so the F03-S05 config handoff is unblocked.",
