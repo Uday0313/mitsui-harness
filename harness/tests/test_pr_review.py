@@ -1,0 +1,429 @@
+"""PR review: scope, findings, the stop rules, the fix guard, and full Studio runs with a fake
+Kiro and a fake verifier against a throwaway git repo. No network, no Kiro, no Claude, no AWS.
+
+    uv run --with-requirements harness/studio/requirements.txt python -m unittest harness/tests/test_pr_review.py -v
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "harness"))
+sys.path.insert(0, os.path.join(ROOT, "harness", "drivers"))
+sys.path.insert(0, os.path.join(ROOT, "harness", "studio"))
+
+import pr_review  # noqa: E402
+import prompts  # noqa: E402
+
+
+def sh(cwd: str, *args: str) -> str:
+    return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def commit(cwd: str, msg: str, *paths: str) -> None:
+    sh(cwd, "git", "add", *(paths or ["."]))
+    sh(cwd, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", msg)
+
+
+def write(cwd: str, rel: str, text: str) -> None:
+    os.makedirs(os.path.dirname(os.path.join(cwd, rel)) or cwd, exist_ok=True)
+    with open(os.path.join(cwd, rel), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+
+
+BUG_LINE = "    return items[len(items)]"
+
+
+class Repo:
+    """main: app.py; branch feature: a bug in app.py, a test, a lockfile."""
+
+    def __init__(self) -> None:
+        self.dir = tempfile.mkdtemp(prefix="pr-review-")
+        sh(self.dir, "git", "init", "-q", "-b", "main")
+        write(self.dir, "app.py", "def last(items):\n    return items[-1]\n")
+        write(self.dir, "other.py", "X = 1\n")
+        commit(self.dir, "base")
+        sh(self.dir, "git", "checkout", "-qb", "feature/F04-S08-thing")
+        write(self.dir, "app.py", f"def last(items):\n{BUG_LINE}\n")
+        write(self.dir, "test/test_app.py", "from app import last\n")
+        write(self.dir, "package-lock.json", "{}\n")
+        commit(self.dir, "feature")
+        pr_review.REPOS["tmp"] = self.dir
+
+    def close(self) -> None:
+        pr_review.REPOS.pop("tmp", None)
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+# --- pure functions ---------------------------------------------------------------------------
+
+class Scope(unittest.TestCase):
+    def setUp(self):
+        self.repo = Repo()
+
+    def tearDown(self):
+        self.repo.close()
+
+    def test_committed_uncommitted_untracked_and_generated(self):
+        write(self.repo.dir, "other.py", "X = 2\n")             # uncommitted
+        write(self.repo.dir, "new_file.py", "Y = 1\n")          # untracked
+        sc = pr_review.scope("tmp", "main", include_uncommitted=True)
+        paths = {f["path"] for f in sc["files"]}
+        self.assertTrue({"app.py", "test/test_app.py", "other.py", "new_file.py", "package-lock.json"} <= paths)
+        self.assertEqual(sc["skipped"], ["package-lock.json"])
+        self.assertEqual(sc["story"], "F04-S08")
+        text = "\n".join(pr_review.change_chunks(sc))
+        self.assertIn(BUG_LINE, text)
+        self.assertIn("new file (untracked)", text)
+        self.assertNotIn("b/package-lock.json", text)
+
+    def test_committed_only(self):
+        write(self.repo.dir, "other.py", "X = 2\n")
+        sc = pr_review.scope("tmp", "main", include_uncommitted=False)
+        self.assertNotIn("other.py", {f["path"] for f in sc["files"]})
+
+    def test_suggested_base_is_the_fork_point(self):
+        sc = pr_review.scope("tmp", None, include_uncommitted=False)
+        self.assertEqual(sc["base_name"], "main")
+        self.assertEqual(sc["base"], sh(self.repo.dir, "git", "rev-parse", "main"))
+
+    def test_nothing_to_review(self):
+        sh(self.repo.dir, "git", "checkout", "-q", "main")
+        with self.assertRaises(pr_review.PRReviewError):
+            pr_review.scope("tmp", "main", include_uncommitted=True)
+
+    def test_large_change_is_split_never_silently_truncated(self):
+        for i in range(6):
+            write(self.repo.dir, f"big{i}.py", "\n".join(f"v{i}_{n} = {n}" for n in range(400)) + "\n")
+        commit(self.repo.dir, "big")
+        change = pr_review.collect(self.repo.dir, "main", None, False, cap=8000)
+        self.assertGreater(len(change["chunks"]), 3)
+        joined = "".join(change["chunks"])
+        for i in range(6):
+            self.assertIn(f"b/big{i}.py", joined)
+
+
+class Findings(unittest.TestCase):
+    def test_fingerprint_ignores_line_numbers(self):
+        a = pr_review.normalize({"severity": "major", "category": "correctness", "file": "app.py", "line": 2,
+                                 "anchor": BUG_LINE, "title": "Off by one"}, "kiro")
+        b = pr_review.normalize({"severity": "major", "category": "correctness", "file": "./app.py", "line": 9,
+                                 "anchor": "  return  items[len(items)] ", "title": "Index error"}, "kiro")
+        self.assertEqual(a["fingerprint"], b["fingerprint"])
+
+    def test_same_issue_by_similar_title(self):
+        a = {"file": "a.ts", "title": "catch block swallows the error from writeEvidence", "anchor": ""}
+        b = {"file": "a.ts", "title": "Catch block swallows the error from writeEvidence()", "anchor": "x"}
+        self.assertTrue(pr_review.same_issue(a, b))
+        self.assertFalse(pr_review.same_issue(a, {**b, "file": "b.ts"}))
+
+    def test_dotfile_paths_keep_their_dot(self):
+        f = pr_review.normalize({"file": "./.kiro/prompts/pr_fix.md", "title": "t"}, "kiro")
+        self.assertEqual(f["file"], ".kiro/prompts/pr_fix.md")
+
+    def test_answer_key_files_are_frozen(self):
+        sc = {"target": ROOT}
+        self.assertTrue(pr_review.frozen(sc, "harness/pr_review.py"))
+        self.assertTrue(pr_review.frozen(sc, "harness/studio/static/app.js"))
+        self.assertTrue(pr_review.frozen(sc, ".kiro/prompts/pr_fix.md"))
+        self.assertFalse(pr_review.frozen(sc, "user-stories/README.md"))
+        self.assertFalse(pr_review.frozen({"target": os.path.join(ROOT, "project-mep-AWS-Code")}, "lib/app.ts"))
+        blocking = {"severity": "major", "status": "open", "verification": "confirmed"}
+        todo = pr_review.to_fix([{**blocking, "file": "harness/pr_review.py"}, {**blocking, "file": "user-stories/x.md"}],
+                                auto=True, sc=sc)
+        self.assertEqual([f["file"] for f in todo], ["user-stories/x.md"])
+
+    def test_severity_is_coerced_to_the_scale(self):
+        for raw, want in (("CRITICAL", "critical"), ("Blocking", "major"), ("must fix", "major"),
+                          ("low", "minor"), ("whatever", "minor"), ("nit", "nit")):
+            self.assertEqual(pr_review.normalize({"severity": raw, "title": "t"}, "kiro")["severity"], want)
+
+    def test_dedupe_keeps_the_higher_severity(self):
+        f1 = pr_review.normalize({"severity": "minor", "file": "a", "anchor": "x", "title": "t"}, "kiro")
+        f2 = pr_review.normalize({"severity": "critical", "file": "a", "anchor": "x", "title": "t"}, "kiro")
+        out = pr_review.dedupe([f1, f2])
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["severity"], "critical")
+
+    def test_validator_failing_outside_a_stage_is_still_critical(self):
+        import run_plan_build as rpb
+        real = rpb.run_validator
+        rpb.run_validator = lambda *a, pbc=None, **k: (pbc.on_output("cannot enter HARNESS_TARGET_REPO"), (False, "exit 1"))[1]
+        try:
+            ok, _, found = pr_review.run_check({"target": ROOT, "base": "HEAD"})
+        finally:
+            rpb.run_validator = real
+        self.assertFalse(ok)
+        self.assertEqual([(f["anchor"], f["severity"]) for f in found], [("validate:run", "critical")])
+
+    def test_validator_output_becomes_critical_findings(self):
+        out = ("== validate: format ==\n  format PASS\n== validate: lint ==\nerror x\n  lint FAILED\n"
+               "== validate: test ==\nFAIL a.test.ts\n  test FAILED\nvalidate: FAIL\n")
+        found = pr_review.validator_findings(out)
+        self.assertEqual([f["anchor"] for f in found], ["validate:lint", "validate:test"])
+        self.assertTrue(all(f["severity"] == "critical" for f in found))
+
+
+class StopRules(unittest.TestCase):
+    """The loop can only end; it never runs past the cap or repeats a round that did not help."""
+
+    def test_rules(self):
+        na = pr_review.next_action
+        self.assertEqual(na(0, 2, 0, None, True)[0], "done")
+        self.assertEqual(na(0, 2, 3, None, True)[0], "fix")
+        self.assertEqual(na(0, 2, 3, None, False)[0], "wait")
+        self.assertEqual(na(1, 2, 2, 3, True)[0], "fix")          # progress: 3 -> 2
+        self.assertEqual(na(1, 2, 3, 3, True)[0], "stalled")      # no progress
+        self.assertEqual(na(1, 2, 4, 3, True)[0], "stalled")      # worse
+        self.assertEqual(na(2, 2, 1, 2, True)[0], "cap")
+        self.assertEqual(na(0, 0, 5, None, True)[0], "cap")       # review only
+        self.assertEqual(na(1, 2, 0, 0, False, human_ready=True)[0], "fix")   # a human asks to fix minors
+
+    def test_blocking_excludes_late_rejected_and_decided(self):
+        base = {"severity": "major", "status": "open", "verification": "confirmed", "late": 0}
+        self.assertTrue(pr_review.is_blocking(base))
+        self.assertFalse(pr_review.is_blocking({**base, "late": 1}))
+        self.assertFalse(pr_review.is_blocking({**base, "verification": "rejected"}))
+        self.assertFalse(pr_review.is_blocking({**base, "status": "wont_fix"}))
+        self.assertFalse(pr_review.is_blocking({**base, "severity": "minor"}))
+        self.assertTrue(pr_review.is_blocking({**base, "status": "reopened"}))
+
+
+class PromptContracts(unittest.TestCase):
+    def test_templates_render_with_the_driver_variables(self):
+        for name, values in (
+                ("pr_review", dict(mode="full", base_ref="main", change="d", validator="v", decided="(none)",
+                                   open_findings="[]")),
+                ("pr_verify", dict(mode="full", base_ref="main", change="d", findings="[]", fixes="(none)")),
+                ("pr_fix", dict(findings="[]", allowed="- a", commit_subject="X: y", base_ref="main"))):
+            r = prompts.render(pr_review.PROMPTS_DIR, name, **values)
+            self.assertNotRegex(r.text, r"\$\d", name)
+            self.assertIsNotNone(prompts.envelope_name(r.text), name)
+
+    def test_no_control_characters_in_prompts(self):
+        d = os.path.join(ROOT, ".kiro", "prompts")
+        for name in os.listdir(d):
+            with open(os.path.join(d, name), encoding="utf-8") as fh:
+                bad = [c for c in fh.read() if ord(c) < 32 and c not in "\n\t\r"]
+            self.assertEqual(bad, [], f"{name} has control characters (a PowerShell backtick escape?)")
+
+
+class FixGuard(unittest.TestCase):
+    def setUp(self):
+        self.repo = Repo()
+        self.sc = pr_review.scope("tmp", "main", include_uncommitted=False)
+        self.f = [{"code": "F01", "severity": "major", "file": "app.py", "title": "t"}]
+
+    def tearDown(self):
+        self.repo.close()
+
+    def fixer(self, rel: str):
+        def invoke(text, **kw):
+            write(self.repo.dir, rel, "changed\n")
+            commit(self.repo.dir, "fix", rel)
+            return '<<<FIXES>>>\n{"fixed": ["F01"], "not_fixed": [], "commit": ""}\n<<<END FIXES>>>'
+        return invoke
+
+    def test_fix_inside_the_change_is_accepted(self):
+        res = pr_review.fix(self.sc, self.f, round_no=1, invoke=self.fixer("app.py"))
+        self.assertEqual(res["files"], ["app.py"])
+
+    def test_new_test_file_is_allowed(self):
+        res = pr_review.fix(self.sc, self.f, round_no=1, invoke=self.fixer("test/test_new.py"))
+        self.assertEqual(res["files"], ["test/test_new.py"])
+
+    def test_fix_outside_the_change_is_rejected(self):
+        with self.assertRaisesRegex(pr_review.PRReviewError, "outside"):
+            pr_review.fix(self.sc, self.f, round_no=1, invoke=self.fixer("other.py"))
+
+    def test_dirty_tree_is_refused_before_the_agent_runs(self):
+        write(self.repo.dir, "app.py", "dirty\n")
+        with self.assertRaisesRegex(pr_review.PRReviewError, "uncommitted"):
+            pr_review.fix(self.sc, self.f, round_no=1, invoke=lambda *a, **k: self.fail("agent ran"))
+
+    def test_uncommitted_leftovers_fail(self):
+        def invoke(text, **kw):
+            write(self.repo.dir, "app.py", "half done\n")
+            return ""
+        with self.assertRaisesRegex(pr_review.PRReviewError, "no commit"):
+            pr_review.fix(self.sc, self.f, round_no=1, invoke=invoke)
+
+
+# --- full Studio runs -----------------------------------------------------------------------------
+
+class FakeKiro:
+    def __init__(self, repo: Repo, really_fix: bool = True):
+        self.repo, self.really_fix, self.calls = repo, really_fix, []
+
+    def __call__(self, text, *, agent, step, template, params):
+        self.calls.append((step, template, params))
+        if template == "pr_review" and params["mode"] == "full":
+            return "<<<FINDINGS>>>\n" + json.dumps({"summary": "s", "findings": [
+                {"severity": "major", "category": "correctness", "file": "app.py", "line": 2, "anchor": BUG_LINE,
+                 "title": "Index out of range", "detail": "len(items) is past the end", "suggestion": "use -1"},
+                {"severity": "nit", "category": "maintainability", "file": "app.py", "line": 1, "anchor": "def last(items):",
+                 "title": "Add a docstring", "detail": "d", "suggestion": "s"}]}) + "\n<<<END FINDINGS>>>"
+        if template == "pr_review":
+            return "<<<FINDINGS>>>\n" + json.dumps({"summary": "s", "findings": [
+                {"severity": "major", "category": "correctness", "file": "other.py", "line": 1, "anchor": "X = 1",
+                 "title": "Unrelated old code", "detail": "d", "suggestion": "s"}],
+                "resolved": ["F01"] if self.really_fix else []}) + "\n<<<END FINDINGS>>>"
+        if template == "pr_fix":
+            write(self.repo.dir, "app.py", "def last(items):\n    return items[-1]\n" if self.really_fix
+                  else f"def last(items):\n{BUG_LINE}  # tried\n")
+            commit(self.repo.dir, "fix", "app.py")
+            return '<<<FIXES>>>\n{"fixed": ["F01"], "not_fixed": [], "commit": ""}\n<<<END FIXES>>>'
+        raise AssertionError(template)
+
+
+class FakeVerifier:
+    def __init__(self, fixed: bool = True, reject_nits: bool = True):
+        self.fixed, self.reject_nits, self.calls = fixed, reject_nits, []
+
+    def __call__(self, prompt, cwd, **kw):
+        self.calls.append(prompt)
+        findings = json.loads(prompt.split("### findings", 1)[1].split("### fixes", 1)[0])
+        fixes_txt = prompt.split("### fixes", 1)[1].split("## Output contract", 1)[0].strip()
+        fixes = json.loads(fixes_txt) if fixes_txt.startswith("[") else []
+        verdicts = [{"code": f["code"], "verdict": "rejected" if (self.reject_nits and f["severity"] == "nit") else "confirmed",
+                     "severity": f["severity"], "reason": "checked"} for f in findings]
+        return ("<<<VERDICTS>>>\n" + json.dumps({"verdicts": verdicts, "missed": [],
+                "fixes": [{"code": f["code"], "verdict": "fixed" if self.fixed else "not_fixed", "reason": "r"} for f in fixes]})
+                + "\n<<<END VERDICTS>>>", {"input_tokens": 100, "output_tokens": 20})
+
+
+class StudioRuns(unittest.TestCase):
+    def setUp(self):
+        import runner as runner_mod
+        from db import DB
+        self.runner_mod = runner_mod
+        self.tmp = tempfile.mkdtemp(prefix="pr-db-")
+        runner_mod.AUDIT_DIR = os.path.join(self.tmp, "audit")
+        self.db = DB(os.path.join(self.tmp, "h.db"))
+        self.repo = Repo()
+        self.runner = runner_mod.Runner(self.db)
+        self._env = os.environ.get("AEW_AUTO_APPROVE")
+        os.environ["AEW_AUTO_APPROVE"] = "1"
+
+    def tearDown(self):
+        if self._env is None:
+            os.environ.pop("AEW_AUTO_APPROVE", None)
+        else:
+            os.environ["AEW_AUTO_APPROVE"] = self._env
+        self.repo.close()
+        self.db._conn.close()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def run_review(self, kiro, verifier, **kw):
+        self.runner.pr_invoke, self.runner.pr_verifier = kiro, verifier
+        opts = dict(base="main", include_uncommitted=False, run_validator=False, auto_fix=True, max_rounds=2)
+        opts.update(kw)
+        rid = self.runner.start_pr_review("tmp", **opts)
+        self.wait()
+        return rid
+
+    def wait(self):
+        self.runner._thread.join(timeout=60)
+        self.assertFalse(self.runner._thread.is_alive())
+
+    def by_code(self, rid):
+        return {f["code"]: f for f in self.db.findings(rid)}
+
+    def test_auto_fix_converges_in_one_round(self):
+        kiro, ver = FakeKiro(self.repo), FakeVerifier()
+        rid = self.run_review(kiro, ver)
+        run, pr, f = self.db.run(rid), self.db.pr_review(rid), self.by_code(rid)
+        self.assertEqual(run["status"], "completed", run.get("error"))
+        self.assertEqual(pr["verdict"], "ready")
+        self.assertEqual(f["F01"]["status"], "fixed")
+        self.assertTrue(f["F01"]["fixed_in"])
+        self.assertEqual(f["F02"]["verification"], "rejected")          # the nit
+        self.assertEqual(f["F03"]["late"], 1)                            # outside the fix diff: never blocks
+        steps = {s["name"]: s["status"] for s in self.db.steps(rid)}
+        self.assertEqual(steps["fix_1"], "ok")
+        self.assertEqual(steps["fix_2"], "skipped")
+        self.assertEqual(steps["report"], "ok")
+        self.assertEqual([c[1] for c in kiro.calls].count("pr_fix"), 1)
+        self.assertIn("ready for PR", run["result"]["markdown"])
+        self.assertTrue(any(s["tokens_reported"] for s in self.db.steps(rid) if s["name"] == "verify"))
+
+    def test_a_fix_that_does_not_help_stops_the_loop(self):
+        kiro, ver = FakeKiro(self.repo, really_fix=False), FakeVerifier(fixed=False)
+        rid = self.run_review(kiro, ver)
+        pr, f = self.db.pr_review(rid), self.by_code(rid)
+        self.assertEqual(pr["verdict"], "stalled")
+        self.assertEqual(f["F01"]["status"], "reopened")
+        self.assertEqual([c[1] for c in kiro.calls].count("pr_fix"), 1)  # no second round
+        self.assertEqual({s["name"]: s["status"] for s in self.db.steps(rid)}["fix_2"], "skipped")
+
+    def test_round_cap_is_hard(self):
+        kiro = FakeKiro(self.repo)
+
+        def verifier(prompt, cwd, **kw):
+            text, usage = FakeVerifier()(prompt, cwd)
+            data = json.loads(prompts.extract(text, "VERDICTS"))
+            data["fixes"] = [{**x, "verdict": "not_fixed"} for x in data["fixes"]]
+            return "<<<VERDICTS>>>\n" + json.dumps(data) + "\n<<<END VERDICTS>>>", usage
+
+        rid = self.run_review(kiro, verifier, max_rounds=1)
+        self.assertEqual([c[1] for c in kiro.calls].count("pr_fix"), 1)
+        self.assertEqual(self.db.pr_review(rid)["verdict"], "blocked")     # the cap, not a stall
+
+    def test_manual_triage_then_decisions_carry_to_the_next_review(self):
+        kiro, ver = FakeKiro(self.repo), FakeVerifier()
+        rid = self.run_review(kiro, ver, auto_fix=False)
+        self.assertEqual(self.db.run(rid)["status"], "awaiting_review")
+        with self.assertRaisesRegex(ValueError, "reason"):
+            self.runner.pr_decide(rid, [{"code": "F01", "status": "wont_fix", "note": ""}])
+        self.runner.pr_decide(rid, [{"code": "F01", "status": "wont_fix", "note": "accepted risk, ticket 12"}])
+        self.runner.pr_continue(rid, "finish")
+        self.wait()
+        self.assertEqual(self.db.pr_review(rid)["verdict"], "ready")
+        self.assertEqual([c[1] for c in kiro.calls].count("pr_fix"), 0)
+        # A new review of the same branch: Kiro raises the same issue again; the decision holds.
+        kiro2 = FakeKiro(self.repo)
+        rid2 = self.run_review(kiro2, FakeVerifier(), max_rounds=2)
+        f = self.by_code(rid2)["F01"]
+        self.assertEqual((f["status"], f["decided_by"]), ("wont_fix", "carried"))
+        self.assertEqual(self.db.pr_review(rid2)["verdict"], "ready")
+        self.assertEqual([c[1] for c in kiro2.calls].count("pr_fix"), 0)
+        self.assertEqual(f["decision_note"], "accepted risk, ticket 12")
+
+    def test_manual_triage_fix(self):
+        kiro, ver = FakeKiro(self.repo), FakeVerifier()
+        rid = self.run_review(kiro, ver, auto_fix=False)
+        self.runner.pr_decide(rid, [{"code": "F01", "status": "accepted", "note": ""}])
+        self.runner.pr_continue(rid, "fix")
+        self.wait()
+        # round 1 fixed F01; triage_1 has nothing blocking left, so it ends without waiting
+        self.assertEqual(self.db.run(rid)["status"], "completed")
+        self.assertEqual(self.by_code(rid)["F01"]["status"], "fixed")
+
+    def test_fix_rounds_refuse_a_dirty_tree_up_front(self):
+        write(self.repo.dir, "other.py", "X = 3\n")
+        self.runner.pr_invoke, self.runner.pr_verifier = FakeKiro(self.repo), FakeVerifier()
+        errors, _ = self.runner.pr_preflight("tmp", "main", True, 2)
+        self.assertTrue(any("uncommitted" in e for e in errors), errors)
+        errors, _ = self.runner.pr_preflight("tmp", "main", True, 0)
+        self.assertEqual(errors, [])
+
+    def test_review_only_on_main_is_allowed_but_fixes_are_not(self):
+        sh(self.repo.dir, "git", "checkout", "-q", "main")
+        write(self.repo.dir, "other.py", "X = 3\n")
+        self.runner.pr_invoke, self.runner.pr_verifier = FakeKiro(self.repo), FakeVerifier()
+        errors, _ = self.runner.pr_preflight("tmp", "", True, 2)
+        self.assertTrue(any("fixes are never committed" in e for e in errors), errors)
+        errors, _ = self.runner.pr_preflight("tmp", "", True, 0)
+        self.assertEqual(errors, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

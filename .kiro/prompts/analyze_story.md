@@ -29,10 +29,9 @@ decisions: $4
   - `scope_fit`: the story fits one plan_build run (about 0.5 to 2 days) in one repository.
 - `confidence` is your overall judgment from 0 to 100 that the builder can complete the story now and pass review. 80 or more means start. Be strict: missing design decisions or unverifiable criteria should keep it below 80.
 - List concrete risks and the questions a human should answer before or during the run. Cite the file each comes from.
-- decisions holds answers a human already gave to earlier questions about this story. Treat each as settled: do not raise that question again, do not list it as a risk, and let it raise design_decided, inputs_available or equirements_clarity where it closes the gap. If a decision contradicts a source document, raise that conflict as a new question.
-- For every question you raise, propose an answer in proposed_answers (same order and length as questions). Ground it in the documents you read (ADRs, knowledge, steering, the feature file, earlier stories) and in the AWS Well-Architected pillars that apply (security, reliability, operational excellence, performance efficiency, cost optimization, sustainability). Say in asis which sources and pillars you used, as path#section.
-- Never invent a Mitsui value, date, approval, name or confirmation. For such a question set 
-eeds_human to true and make nswer say what the person must supply and who, per dependencies/README.md.
+- `decisions` holds answers a human already gave to earlier questions about this story. Treat each as settled: do not raise that question again, do not list it as a risk, and let it raise `design_decided`, `inputs_available` or `requirements_clarity` where it closes the gap. If a decision contradicts a source document, raise that conflict as a new question.
+- For every question you raise, propose an answer in `proposed_answers` (same order and length as `questions`). Ground it in the documents you read (ADRs, knowledge, steering, the feature file, earlier stories) and in the AWS Well-Architected pillars that apply (security, reliability, operational excellence, performance efficiency, cost optimization, sustainability). Say in `basis` which sources and pillars you used, as path#section.
+- Never invent a Mitsui value, date, approval, name or confirmation. For such a question set `needs_human` to true and make `answer` say what the person must supply and who, per dependencies/README.md.
 - List the documents that actually matter for this story, so the builder reads them first.
 
 ## Input

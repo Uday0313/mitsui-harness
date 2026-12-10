@@ -12,4 +12,5 @@ harness/context/
 scripts/validate.sh
 HARNESS.md
 harness/story_analysis.py
+harness/pr_review.py
 harness/studio/

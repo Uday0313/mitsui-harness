@@ -70,6 +70,40 @@ approve/reject gate before anything is pushed. A run started in Studio and
 | Branch | Suggested as `story/<ID>-<title-slug>` (the CLI default is `story/<ID>`), editable, created in the story's `repo:` from its current branch. |
 | Commits | As the harness intends: the builder commits the tests (`commit_tests`), then the change once the reviewer agent says APPROVE (`commit`), on the story branch. The run then waits at **human review**: commits, verdict, findings and diff. Approve (ready to push) or reject. Approving also sets `status: done` in the story file and commits that one file (`Record <id> done`): on the story branch for a planning story, on the parent repository's current branch for a code story (skipped on `main`). Nothing is pushed. |
 
+## PR review
+
+**PR review** (top bar, or "PR review of <branch>" on a story's Review stage) reviews a change the
+way a pull-request reviewer would, before you open the PR, and fixes what must be fixed. The steps
+live in `harness/pr_review.py` and `.kiro/prompts/pr_review.md`, `pr_verify.md`, `pr_fix.md`.
+
+| Step | What happens |
+|---|---|
+| scope | The diff of the checked-out branch against its base (default: where it left `origin/main`), with or without uncommitted work, split by file so nothing is truncated. Lockfiles and build output are listed, not reviewed. |
+| check | `scripts/validate.sh` on that repo. Each failing stage (or a validator that fails before its stages) is a **critical** finding. |
+| review | Kiro `reviewer` (read-only): findings with severity critical, major, minor or nit, file, line, the quoted code line, and a suggested fix. |
+| verify | **Claude Code**, read-only (only Read, Grep and Glob exist in its session): confirms or rejects every finding, can correct the severity, and adds critical or major issues Kiro missed. In fix rounds it judges whether each fix really resolved its finding. |
+| triage | Critical and major findings are fixed (automatically, or after you choose). |
+| fix_N | Kiro `builder` fixes only the accepted findings, only in the files the change already touches (plus tests), and makes one commit. The harness rejects a commit that touches other files or leaves files behind. |
+| report | Verdict (**ready for PR**, **blocked** or **stalled**) and a Markdown summary to paste into the PR description. |
+
+**It cannot loop forever.**
+- **Round limit:** at most 2 fix rounds (`PR_REVIEW_MAX_ROUNDS`, 0 to 3 per review). After that, the remaining findings are yours to decide.
+- **Scoped re-review:** fix rounds re-review only the fix diff. A new finding outside the fix diff is recorded as *late* and never blocks.
+- **No-progress stop:** a round that does not reduce the open critical/major count stops the loop (*stalled*).
+- **Settled decisions carry over:** a human decision (won't fix with a reason, false positive, deferred) is saved by fingerprint. It is passed to later reviews of the branch as settled, and re-applied when the same issue comes back in other words.
+- **What blocks:** only verified critical and major findings. Minor and nit findings are recorded and shown but never block.
+
+**harness-db** keeps each review in `pr_reviews` (repo, branch, base, options, rounds, verdict and
+counts) and each finding in `pr_findings` (severity, location, source, verification, status,
+who decided and why, the commit that fixed it). The console, steps and tokens use the usual `runs`,
+`steps` and `events` tables (`kind = pr_review`). Claude reports its tokens exactly.
+
+**Setup:** install Claude Code and sign in (`claude`). Without it, set `PR_REVIEW_VERIFIER=kiro` to
+verify with the Kiro reviewer instead (weaker: the same model checks itself). Fix rounds need
+`AEW_AUTO_APPROVE=1`, a working branch (never `main`) and a clean working tree. Review only (0
+rounds) works anywhere. Other settings: `PR_VERIFY_MODEL`, `PR_VERIFY_TIMEOUT` (seconds, default
+1800), `CLAUDE_CLI_PATH`.
+
 ## Files
 
 `server.py` (FastAPI and SSE), `runner.py` (step-by-step orchestration over the harness,

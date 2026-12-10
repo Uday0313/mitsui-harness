@@ -69,8 +69,17 @@ const STEP_INFO = {
   review: ["Kiro reviews the change", "The read-only reviewer compares the real diff with the plan and the project rules."],
   commit: ["Saving the change", "Only after the reviewer says APPROVE, Kiro commits the change on the story branch."],
   human_review: ["Your review", "Look at the commits and the diff, then approve or reject. Nothing is pushed."],
+  scope: ["Collecting the change", "The diff against the base, split by file so nothing is cut off."],
+  check: ["Running the validator", "scripts/validate.sh, the same gate CI runs. Each failing stage becomes a critical finding."],
+  verify: ["Claude verifies the findings", "Claude Code (read-only) checks every finding against the code, rejects false positives and adds missed must-fix issues."],
+  triage: ["Deciding what to fix", "Critical and major findings are fixed; the loop stops when nothing must be fixed, a round does not help, or the round limit is reached."],
+  fix: ["Kiro fixes the findings", "Kiro fixes only the accepted findings, only in the files this change touches (plus tests), and commits once."],
+  report: ["Writing the summary", "Verdict and a Markdown summary for the pull request."],
 };
-const stepTitle = (n) => (STEP_INFO[n] || [n])[0];
+// PR review steps of fix rounds are named fix_1, review_1 ...: same meaning, with the round.
+const PR_STEP_INFO = { review: ["Kiro reviews like a PR reviewer", "Read-only. Every finding gets a severity: critical, major, minor or nit. Fix rounds only re-check the fix."] };
+const stepInfo = (n, kind = S.runData?.kind) => { if (kind === "pr_review" && PR_STEP_INFO[n.replace(/_\d$/, "")]) { const m = /_(\d)$/.exec(n), i = PR_STEP_INFO[n.replace(/_\d$/, "")]; return m ? [`${i[0]} (round ${m[1]})`, i[1]] : i; } const m = /^(\w+?)_(\d)$/.exec(n); const i = STEP_INFO[n] || (m && STEP_INFO[m[1]]); return i ? (m && !STEP_INFO[n] ? [`${i[0]} (round ${m[2]})`, i[1]] : i) : [n, ""]; };
+const stepTitle = (n) => stepInfo(n)[0];
 
 function failureHint(step, detail) {
   const d = (detail || "").toLowerCase();
@@ -78,6 +87,10 @@ function failureHint(step, detail) {
   if (d.includes("acp turn idle")) return "Kiro produced no output or tool activity for 10 minutes, so the step was stopped as stuck. Resume to try again. Set BOOTSTRAP_STEP_IDLE_TIMEOUT (seconds) before starting Studio if a single tool legitimately needs longer.";
   if (d.includes("acp turn exceeded")) return "Kiro kept working past the 90-minute limit for one step. Resume continues from where the files are. Set BOOTSTRAP_STEP_TIMEOUT (seconds) before starting Studio to allow longer, or split the story.";
   if (d.includes("envelope")) return "Kiro's answer did not follow the expected format. This is usually a one-off: Resume to run the step again.";
+  const base = (step || "").replace(/_\d$/, "");
+  if (base === "fix") return d.includes("uncommitted") ? "The working tree has uncommitted changes. Commit or stash them, then Resume." : d.includes("outside") ? "The fix touched files outside this change. Inspect the commit: keep it and finish yourself, or reset it and Resume." : "Kiro could not complete the fix. Read the console, then Resume.";
+  if (base === "verify") return d.includes("claude") && d.includes("path") ? "Install Claude Code and sign in (claude), or start Studio with PR_REVIEW_VERIFIER=kiro, then Resume." : "The verification did not complete. Resume to run it again.";
+  if (base === "scope") return "There is nothing to review, or the base cannot be found. Start a new review with another base.";
   const hints = {
     readiness: "A story file could not be read. Check the story's front-matter, then run the analysis again.",
     analyze: "The analysis did not finish. Check that kiro-cli is signed in (Setup), then run the analysis again.",
@@ -112,6 +125,8 @@ function setupChecks() {
     { ok: !!e.npm, title: "Node.js and npm are installed", why: "The code repositories need npm for tests and cdk synth.",
       fix: ["Install Node.js LTS, then open a new terminal and restart Studio:", win ? "winget install OpenJS.NodeJS.LTS" : "brew install node"] },
   ];
+  checks.push({ ok: !!e.claude_cli || e.pr_verifier === "kiro", soft: true, title: "Claude Code CLI is installed (PR review)", why: "PR review uses Claude Code, read-only, to verify Kiro's findings. Only PR review needs it.",
+    fix: ["Install Claude Code, open a new terminal and sign in once by running:", "claude"] });
   for (const [m, ok] of Object.entries(e.submodules || {})) {
     checks.push({ ok, title: `${m} is checked out`, why: "Stories that change this repository run inside it.", fix: ["From the repository root:", "git submodule update --init"] });
   }
@@ -123,7 +138,8 @@ function setupChecks() {
 
 function renderTop() {
   const t = S.ov.tokens, a = t.analysis.input + t.analysis.output, i = t.implementation.input + t.implementation.output;
-  $("#tokens").textContent = `Kiro usage ≈ ${fmt(a + i)} tokens${t.any_reported ? "" : " (estimated)"}`;
+  const p = t.pr_review ? t.pr_review.input + t.pr_review.output : 0;
+  $("#tokens").textContent = `Agent usage ≈ ${fmt(a + i + p)} tokens${t.any_reported ? "" : " (estimated)"}`;
   const bad = setupChecks().filter((c) => !c.ok && !c.soft).length;
   const b = $("#btnSetup");
   b.textContent = bad ? `Setup: ${bad} to fix` : "Setup: ready";
@@ -286,6 +302,7 @@ const STAGES = [["understand", "Understand"], ["analyze", "Analyze"], ["implemen
 function go(view) { S.view = view; renderStory(); $("#workspace").scrollIntoView({ behavior: "smooth", block: "start" }); }
 
 async function openStory(id, view) {
+  S.prView = null;
   S.story = await api(`/api/stories/${encodeURIComponent(id)}`);
   S.view = view || null;
   store.set("story", id);
@@ -484,7 +501,10 @@ async function viewReview() {
     <details class="box" open><summary>The full change against ${esc(d.base.slice(0, 10))}</summary><pre class="diff">${colorDiff(d.stat + "\n\n" + d.diff)}</pre></details>
     ${decided ? "" : `<div class="field"><label for="rvNote">Note (optional)</label><span class="hint">Saved with your decision.</span><textarea id="rvNote" rows="2"></textarea></div>
     <div class="row"><button class="btn primary" id="rvApprove">Approve: ready to push</button><button class="btn danger" id="rvReject">Reject</button>
-      <span class="muted small">Want a change first? Edit and commit on the branch yourself, or use "Re-run from" in Live progress.</span></div>`}`;
+      <span class="muted small">Want a change first? Edit and commit on the branch yourself, or use "Re-run from" in Live progress.</span></div>`}
+    <h4>Review it like a pull request first</h4><p class="small muted">Kiro reviews the branch with pull-request severities, Claude verifies each finding, and Kiro fixes the critical and major ones on this branch (at most 2 rounds). Do this before you approve, so the PR does not come back with must-fix comments.</p>
+    <div class="row"><button class="btn" id="rvPR" ${S.ov.active_run ? "disabled" : ""}>PR review of ${esc(d.branch)}</button></div>`;
+  $("#rvPR").onclick = () => openPR(null, { repo: S.story.summary.repo, base: d.base });
   if (decided) return;
   const act = async (action) => {
     try {
@@ -516,7 +536,7 @@ function viewHistory() {
   const runs = S.story.runs;
   $("#viewbody").innerHTML = runs.length ? `<p class="panel-intro">Every analysis and build of this story, newest first. Open one to see its steps and console.</p>
     <div class="tblwrap"><table class="tbl"><thead><tr><th>When</th><th>What</th><th>Result</th><th>Branch</th><th>Confidence</th><th></th></tr></thead><tbody>
-    ${runs.map((r) => `<tr><td>${esc(ago(r.created_at))}</td><td>${r.kind === "analysis" ? "Analysis" : "Build"}</td><td>${esc(r.status.replace("_", " "))}</td><td>${r.branch ? `<code>${esc(r.branch)}</code>` : ""}</td><td>${r.confidence ?? ""}</td><td><a href="#" data-run="${esc(r.id)}">open</a></td></tr>`).join("")}
+    ${runs.map((r) => `<tr><td>${esc(ago(r.created_at))}</td><td>${r.kind === "analysis" ? "Analysis" : r.kind === "pr_review" ? "PR review" : "Build"}</td><td>${esc(r.status.replace("_", " "))}</td><td>${r.branch ? `<code>${esc(r.branch)}</code>` : ""}</td><td>${r.confidence ?? ""}</td><td><a href="#" data-run="${esc(r.id)}">open</a></td></tr>`).join("")}
     </tbody></table></div>` : `<p class="muted">No runs yet. Start with Analyze.</p>`;
   $("#viewbody").querySelectorAll("[data-run]").forEach((x) => (x.onclick = (e) => { e.preventDefault(); openRun(x.dataset.run); }));
 }
@@ -572,13 +592,15 @@ async function refreshRun() {
   const reported = r.steps.some((s) => s.tokens_reported);
   const done = r.steps.filter((s) => ["ok", "skipped"].includes(s.status)).length;
   const statusText = { queued: "starting", running: "running", awaiting_review: "waiting for your review", completed: "finished", failed: "stopped on a problem", stopped: "stopped by you", interrupted: "interrupted (Studio was restarted)", rejected: "rejected", discarded: "reset (discarded)" }[r.status] || r.status;
-  $("#runtitle").textContent = `${r.kind === "analysis" ? "Analysis" : "Build"} of ${r.story_id}: ${statusText}`;
+  const isPR = r.kind === "pr_review";
+  $("#runtitle").textContent = isPR ? `PR review of ${r.branch} (${r.target_repo}): ${r.status === "awaiting_review" ? "waiting for your triage" : statusText}`
+    : `${r.kind === "analysis" ? "Analysis" : "Build"} of ${r.story_id}: ${statusText}`;
   $("#runmeta").textContent = [`${done} of ${r.steps.length} steps done`, r.branch && `branch ${r.branch}`,
-    `Kiro usage ≈ ${fmt(tokens)} tokens${reported ? "" : " (estimated)"}`, `started ${ago(r.created_at)}`].filter(Boolean).join(" · ");
+    `${isPR ? "Agent" : "Kiro"} usage ≈ ${fmt(tokens)} tokens${reported ? "" : " (estimated)"}`, `started ${ago(r.created_at)}`].filter(Boolean).join(" · ");
 
   const cur = r.steps.find((s) => s.status === "running");
   const now = $("#nowLine");
-  if (r.active && cur) { now.classList.remove("hidden"); now.innerHTML = `<span class="spin" aria-hidden="true"></span><b>Now:</b> ${esc(stepTitle(cur.name))} — ${esc((STEP_INFO[cur.name] || ["", ""])[1])} <span class="muted small" id="nowDur">(${dur(cur.started_at)})</span>`; }
+  if (r.active && cur) { now.classList.remove("hidden"); now.innerHTML = `<span class="spin" aria-hidden="true"></span><b>Now:</b> ${esc(stepTitle(cur.name))} — ${esc(stepInfo(cur.name)[1])} <span class="muted small" id="nowDur">(${dur(cur.started_at)})</span>`; }
   else now.classList.add("hidden");
 
   const failed = r.steps.find((s) => s.status === "failed");
@@ -587,6 +609,8 @@ async function refreshRun() {
   else if (r.status === "failed") alert = `<div class="callout bad"><b>The run failed.</b> ${esc(r.error || "")}</div>`;
   else if (r.status === "stopped") alert = `<div class="callout warn"><b>You stopped this run.</b> Resume continues from the step that was interrupted.</div>`;
   else if (r.status === "interrupted") alert = `<div class="callout warn"><b>Studio was restarted while this was running.</b> Resume to continue from where it stopped.</div>`;
+  else if (isPR && r.status === "awaiting_review") alert = `<div class="callout"><b>Your turn.</b> Choose which findings to fix. <a href="#" id="goPR">Open the findings</a>.</div>`;
+  else if (isPR && r.status === "completed") alert = `<div class="callout ${r.result?.verdict === "ready" ? "ok" : "bad"}"><b>${esc((VERDICT[r.result?.verdict] || ["", "Finished"])[1])}.</b> <a href="#" id="goPR">Open the findings</a>.</div>`;
   else if (r.status === "awaiting_review") alert = `<div class="callout"><b>Your turn.</b> Kiro committed the change on <code>${esc(r.branch)}</code>. <a href="#" id="goReview">Review it now</a>.</div>`;
   else if (r.status === "completed" && r.kind === "analysis") alert = `<div class="callout ok"><b>Analysis finished: ${r.confidence}% confidence.</b> <a href="#" id="goAnalysis">See the result</a>.</div>`;
   else if (r.status === "completed") alert = `<div class="callout ok"><b>Approved.</b> <a href="#" id="goShip">Push and open a pull request</a>.</div>`;
@@ -595,10 +619,11 @@ async function refreshRun() {
   $("#runAlert").innerHTML = alert;
   const link = (id, view) => { const el = $(id); if (el) el.onclick = async (e) => { e.preventDefault(); if (S.story?.summary.id !== r.story_id) await openStory(r.story_id, view); else go(view); }; };
   link("#goReview", "review"); link("#goAnalysis", "analyze"); link("#goShip", "ship");
+  const gp = $("#goPR"); if (gp) gp.onclick = (e) => { e.preventDefault(); openPR(r.id); };
 
   $("#timeline").innerHTML = r.steps.map((s, k) => {
     const icon = { ok: "✓", skipped: "–", failed: "✗", running: "•" }[s.status] || k + 1;
-    const info = STEP_INFO[s.name] || [s.name, ""];
+    const info = stepInfo(s.name);
     const detail = s.status === "skipped" ? (s.detail || "").replace(/^skipped:\s*/i, "Skipped: ") : ["ok", "failed"].includes(s.status) ? s.detail : info[1];
     return `<li class="tl ${esc(s.status)}"><span class="ti" aria-hidden="true">${icon}</span>
       <div><span class="tn">${esc(info[0])}</span><span class="tt">${esc(s.name)}</span><div class="td">${esc((detail || "").split("\n")[0].slice(0, 260))}</div></div>
@@ -607,16 +632,18 @@ async function refreshRun() {
 
   $("#btnStop").classList.toggle("hidden", !r.active);
   const canResume = !r.active && ["failed", "stopped", "interrupted"].includes(r.status);
-  const canRerun = !r.active && ["failed", "stopped", "interrupted", "awaiting_review"].includes(r.status);
+  const canRerun = !isPR && !r.active && ["failed", "stopped", "interrupted", "awaiting_review"].includes(r.status);
   $("#btnResume").classList.toggle("hidden", !canResume);
   $("#btnReset").classList.toggle("hidden", r.kind !== "implementation" || r.active || !["failed", "stopped", "interrupted", "awaiting_review", "rejected"].includes(r.status));
   $("#restartBox").classList.toggle("hidden", !canRerun);
   if (canRerun) $("#fromStep").innerHTML = r.steps.filter((s) => s.kind !== "human").map((s) => `<option value="${esc(s.name)}" ${failed && failed.name === s.name ? "selected" : ""}>${esc(stepTitle(s.name))}</option>`).join("");
   const justFinished = S.activeRun === r.id && !r.active;
   S.activeRun = r.active ? r.id : (S.activeRun === r.id ? null : S.activeRun);
+  // Re-draw the findings only when the run moved on, so triage choices not yet saved survive.
+  if (S.prView?.rid === r.id && (r.active || S.prData?.status !== r.status)) renderPRResult(r.id).catch(() => {});
   if (!r.active) {
     loadOverview();
-    if (S.story?.summary.id === r.story_id) {
+    if (!isPR && S.story?.summary.id === r.story_id) {
       await refreshStory();
       // Move on by itself when a watched analysis finishes: the result is the next thing to read.
       if (justFinished && r.kind === "analysis" && r.status === "completed") go("analyze");
@@ -658,6 +685,131 @@ function colorDiff(text) {
   }).join("\n");
 }
 
+// --- PR review ------------------------------------------------------------------------------------
+
+const SEV_ORDER = { critical: 0, major: 1, minor: 2, nit: 3 };
+const STATUS_LABEL = { open: "open", accepted: "fix it", fixed: "fixed", reopened: "reopened (fix did not hold)", wont_fix: "won't fix", false_positive: "false positive", deferred: "deferred" };
+const VERDICT = {
+  ready: ["ok", "Ready for PR", "No open critical or major findings."],
+  blocked: ["bad", "Not ready: must-fix findings remain", "Fix them, or record why they will not be fixed."],
+  stalled: ["bad", "Stopped: the fixes were not converging", "A fix round did not reduce the must-fix findings, so Studio stopped instead of looping. Decide the rest yourself."],
+  pending: ["info", "Review in progress", ""],
+};
+const isBlocking = (f) => ["open", "accepted", "reopened"].includes(f.status) && ["critical", "major"].includes(f.severity) && f.verification !== "rejected" && !f.late;
+
+async function openPR(rid, preset) {
+  S.story = null; S.prView = { rid: rid || null, preset: preset || null };
+  store.set("story", ""); renderTree();
+  if (rid) store.set("pr", rid);
+  await renderPR();
+  $("#workspace").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+async function renderPR() {
+  const v = S.prView;
+  $("#workspace").innerHTML = `<div class="ws-head"><div><span class="sid">Pull-request review</span><h1>Review and fix a change before you open the PR</h1></div></div>
+    <p class="panel-intro">Kiro reviews the change like a pull-request reviewer (severity critical, major, minor, nit). Claude Code, read-only, verifies every finding and adds anything critical or major that Kiro missed. Kiro then fixes the verified must-fix findings and commits once per round, at most <b>${esc(String(S.prTargets?.max_rounds ?? 2))}</b> rounds. Later rounds only look at the fix, decisions you make are remembered for this branch, and the loop stops when a round does not help. Everything is saved in harness-db. Nothing is pushed.</p>
+    <div id="prBody"><p class="muted">Loading…</p></div>`;
+  if (v.rid) return renderPRResult(v.rid);
+  return renderPRStart();
+}
+
+async function renderPRStart() {
+  const t = S.prTargets = await api("/api/pr/targets");
+  const pre = S.prView.preset || {};
+  const repos = t.repos.filter((r) => r.ok);
+  const pick = pre.repo || store.get("prRepo") || (repos.find((r) => !r.on_mainline) || repos[0] || {}).repo;
+  const past = await api("/api/pr/reviews");
+  $("#prBody").innerHTML = `
+    <div class="prform">
+      <div class="field"><label for="prRepo">Repository</label><select id="prRepo">${t.repos.map((r) => `<option value="${esc(r.repo)}" ${r.repo === pick ? "selected" : ""} ${r.ok ? "" : "disabled"}>${esc(REPO[r.repo] || r.repo)}${r.ok ? ` · ${esc(r.branch)}` : " (not checked out)"}</option>`).join("")}</select>
+        <span class="hint" id="prRepoInfo"></span></div>
+      <div class="field"><label for="prBase">Compare against</label><input id="prBase" type="text" spellcheck="false" value="${esc(pre.base || "")}">
+        <span class="hint">A branch, tag or commit. Empty = where this branch left main (shown below).</span></div>
+      <div class="field"><label for="prRounds">Automatic fix rounds</label><select id="prRounds">${[0, 1, 2, 3].map((n) => `<option value="${n}" ${n === (t.max_rounds ?? 2) ? "selected" : ""}>${n === 0 ? "0: review only, no fixes" : `${n} round${n > 1 ? "s" : ""}`}</option>`).join("")}</select>
+        <span class="hint">Hard limit. After it, the remaining findings are yours to decide.</span></div>
+    </div>
+    <label class="checkline"><input type="checkbox" id="prDirty" checked><span><b>Include uncommitted work</b><br><span class="muted small">Review what is checked out now, committed or not. Fix rounds still need a clean working tree: commit first.</span></span></label>
+    <label class="checkline"><input type="checkbox" id="prValidate" checked><span><b>Run the validator</b> (<code>scripts/validate.sh</code>)<br><span class="muted small">Every failing stage becomes a critical finding, because CI will fail on it.</span></span></label>
+    <label class="checkline"><input type="checkbox" id="prAuto" checked><span><b>Fix critical and major findings automatically</b><br><span class="muted small">Off: Studio stops after each verification so you can choose what to fix.</span></span></label>
+    <h4>Before you start</h4><ul class="checklist" id="prPre"><li class="info"><span class="ic">…</span><div>Checking…</div></li></ul>
+    <div class="row"><button class="btn primary" id="prStart" disabled>Start PR review</button><span class="muted small" id="prHint"></span></div>
+    <h4>Earlier PR reviews</h4>
+    ${past.length ? `<div class="tblwrap"><table class="tbl"><thead><tr><th>When</th><th>Repository · branch</th><th>Result</th><th>Open must-fix</th><th>Fixed</th><th></th></tr></thead><tbody>
+      ${past.map((p) => `<tr><td>${esc(ago(p.created_at))}</td><td>${esc(p.repo)} · <code>${esc(p.branch)}</code></td><td>${esc(p.status === "completed" ? (VERDICT[p.verdict] || [0, p.verdict])[1] : p.status.replace("_", " "))}</td><td>${p.counts ? p.counts.blocking : ""}</td><td>${p.counts ? p.counts.fixed : ""}</td><td><a href="#" data-pr="${esc(p.run_id)}">open</a></td></tr>`).join("")}</tbody></table></div>` : `<p class="muted small">None yet.</p>`}`;
+  $("#prBody").querySelectorAll("[data-pr]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); openPR(a.dataset.pr); }));
+  const body = () => ({ repo: $("#prRepo").value, base: $("#prBase").value.trim(), include_uncommitted: $("#prDirty").checked,
+    run_validator: $("#prValidate").checked, auto_fix: $("#prAuto").checked, max_rounds: Number($("#prRounds").value) });
+  let timer;
+  const check = async () => {
+    const info = t.repos.find((r) => r.repo === $("#prRepo").value) || {};
+    store.set("prRepo", info.repo || "");
+    $("#prRepoInfo").textContent = info.ok ? `On ${info.branch}: ${info.ahead} commit(s) since ${info.base.name} @ ${info.base.sha.slice(0, 10)}${info.dirty_count ? `, ${info.dirty_count} uncommitted file(s)` : ""}${info.on_mainline ? ". This is the mainline: review only." : ""}` : info.error || "";
+    const r = await api("/api/pr/preflight", { method: "POST", body: JSON.stringify(body()) }).catch((e) => ({ ok: false, errors: [e.message] }));
+    const sc = r.scope;
+    $("#prPre").innerHTML = (r.errors.length ? r.errors.map((e) => `<li class="bad"><span class="ic">✗</span><div>${esc(e)}</div></li>`).join("") : "")
+      + (sc ? `<li class="ok"><span class="ic">✓</span><div><b>${sc.files.length} changed file(s)</b> on <code>${esc(sc.branch)}</code> against ${esc(sc.base_name)} @ ${esc(sc.base.slice(0, 10))}${sc.story ? ` · story ${esc(sc.story)}` : ""}<span class="fix">${esc(sc.files.slice(0, 12).map((f) => f.path).join(", "))}${sc.files.length > 12 ? " …" : ""}${sc.skipped.length ? ` · not reviewed (generated): ${esc(sc.skipped.join(", "))}` : ""}</span></div></li>` : "")
+      + (sc && sc.frozen?.length ? `<li class="info"><span class="ic">!</span><div><b>${sc.frozen.length} frozen harness file(s)</b><span class="fix">Reviewed, but Kiro may not fix them (answer key): ${esc(sc.frozen.slice(0, 8).join(", "))}${sc.frozen.length > 8 ? " …" : ""}. Findings there are left for you.</span></div></li>` : "");
+    $("#prStart").disabled = !r.ok;
+    $("#prHint").textContent = r.ok ? "Runs in the background; watch it in Live progress." : "Fix the items marked ✗ first.";
+  };
+  const later = () => { clearTimeout(timer); timer = setTimeout(check, 350); };
+  ["#prBase"].forEach((q) => $(q).addEventListener("input", later));
+  ["#prRepo", "#prRounds", "#prDirty"].forEach((q) => $(q).addEventListener("change", later));
+  $("#prStart").onclick = async () => {
+    $("#prStart").disabled = true;
+    try { const { run_id } = await api("/api/pr/reviews", { method: "POST", body: JSON.stringify(body()) }); S.prView.rid = run_id; store.set("pr", run_id); await renderPRResult(run_id); openRun(run_id); }
+    catch (e) { toast(e.message, 9000); check(); }
+  };
+  check();
+}
+
+async function renderPRResult(rid) {
+  const p = await api(`/api/pr/reviews/${encodeURIComponent(rid)}`);
+  S.prData = p;
+  const c = p.counts || {}, waiting = p.status === "awaiting_review", running = p.active || ["queued", "running"].includes(p.status);
+  const vkey = running ? "pending" : p.status === "completed" ? p.verdict : waiting ? "pending" : null;
+  const vb = vkey ? VERDICT[vkey] : ["bad", `Review ${p.status}`, p.error || "Open Live progress to see why, then Resume."];
+  const editable = !running;
+  const rows = [...p.findings].sort((a, b) => (isBlocking(b) - isBlocking(a)) || (SEV_ORDER[a.severity] - SEV_ORDER[b.severity]) || a.code.localeCompare(b.code));
+  const nextRound = (p.rounds || []).length;
+  $("#prBody").innerHTML = `
+    <div class="row"><a href="#" id="prNew">← Start another review</a><span class="muted small">${esc(p.repo)} · <code>${esc(p.branch)}</code> against ${esc(p.base_name || "")} @ ${esc((p.base_ref || "").slice(0, 10))} · round ${Math.max(0, nextRound - 1)} of ${p.max_rounds} · <a href="#" id="prLog">open its log</a></span></div>
+    <div class="banner ${vb[0]}" role="status"><div><div class="bt">${esc(waiting ? "Your turn: choose what to fix" : vb[1])}</div><div class="bd">${esc(waiting ? "Set each finding to \"fix it\", \"won't fix\" (with a reason), \"false positive\" or \"deferred\". Then fix the accepted ones in the next round, or finish." : (p.reason ? p.reason + ". " : "") + vb[2])}</div></div></div>
+    <div class="prcounts"><span class="sev critical">${c.critical ?? 0} critical</span><span class="sev major">${c.major ?? 0} major</span><span class="sev minor">${c.minor ?? 0} minor</span><span class="sev nit">${c.nit ?? 0} nit</span>
+      <span class="state done">${c.fixed ?? 0} fixed</span><span class="state waiting">${c.decided ?? 0} decided</span><span class="state">${c.rejected ?? 0} rejected as false positives</span></div>
+    ${rows.length ? `<div class="tblwrap"><table class="findings"><thead><tr><th>Severity</th><th>Finding</th><th>Where</th><th>Checked by</th><th style="width:150px">Decision</th><th style="width:200px">Reason / note</th></tr></thead><tbody>
+      ${rows.map((f) => { const dim = f.verification === "rejected" || ["fixed", "wont_fix", "false_positive", "deferred"].includes(f.status);
+        return `<tr class="${dim ? "dim" : ""}"><td><span class="sev ${esc(f.severity)}">${esc(f.severity)}</span>${f.late ? `<div class="small muted" title="Raised in a fix round outside the fix diff: recorded, never blocks">late</div>` : ""}</td>
+        <td><b>${esc(f.code)}</b> ${esc(f.title)}<details><summary class="small muted">details</summary><div class="more">${esc(f.detail || "")}${f.suggestion ? `\n\nSuggested fix: ${esc(f.suggestion)}` : ""}${f.anchor ? `\n\nCode: ${esc(f.anchor)}` : ""}</div></details></td>
+        <td class="loc">${esc(f.file || "(general)")}${f.line ? `:${f.line}` : ""}</td>
+        <td class="small">${esc(f.source)}${f.verification === "confirmed" ? " · ✓ verified" : f.verification === "rejected" ? " · ✗ rejected" : " · not verified"}${f.verify_note ? `<div class="muted">${esc(f.verify_note)}</div>` : ""}${f.fixed_in ? `<div class="muted">fixed in ${esc(f.fixed_in.slice(0, 10))}</div>` : ""}</td>
+        <td>${editable && f.status !== "fixed" ? `<select data-code="${esc(f.code)}" class="prDec">${["open", "accepted", "wont_fix", "false_positive", "deferred"].map((s) => `<option value="${s}" ${(f.status === s || (f.status === "reopened" && s === "accepted")) ? "selected" : ""}>${esc(STATUS_LABEL[s])}</option>`).join("")}</select>` : esc(STATUS_LABEL[f.status] || f.status)}${f.decided_by ? `<div class="small muted">by ${esc(f.decided_by)}</div>` : ""}</td>
+        <td>${editable && f.status !== "fixed" ? `<input class="prNote" data-code="${esc(f.code)}" value="${esc(f.decision_note || "")}" placeholder="${isBlocking(f) ? "required to skip a must-fix" : ""}">` : esc(f.decision_note || "")}</td></tr>`; }).join("")}
+      </tbody></table></div>` : `<p class="muted">${running ? "No findings yet. Kiro is reviewing; watch Live progress." : "No findings."}</p>`}
+    ${editable && rows.length ? `<div class="row"><button class="btn" id="prSave">Save decisions</button>
+      ${waiting ? `<button class="btn primary" id="prFix">Save and fix accepted (round ${nextRound} of ${p.max_rounds})</button><button class="btn" id="prFinish">Save and finish</button>` : ""}
+      <span class="small muted" id="prMsg"></span></div>` : ""}
+    ${p.status === "completed" ? `<h4>Summary for the pull request</h4><p class="small muted">Paste it into the PR description so reviewers see what was checked, fixed and decided.</p><div class="row"><button class="btn" id="prCopy">Copy as Markdown</button></div>` : ""}
+    <details class="box"><summary>Files in this change (${(p.files || []).length})</summary><pre class="diff">${esc(p.stat || "")}</pre></details>`;
+  $("#prNew").onclick = (e) => { e.preventDefault(); S.prView = { rid: null }; store.set("pr", ""); renderPR(); };
+  $("#prLog").onclick = (e) => { e.preventDefault(); openRun(rid); };
+  const decisions = () => [...document.querySelectorAll(".prDec")].map((s) => ({ code: s.dataset.code, status: s.value, note: (document.querySelector(`.prNote[data-code="${s.dataset.code}"]`) || {}).value || "" }));
+  const save = async () => { await api(`/api/pr/reviews/${rid}/findings`, { method: "PUT", body: JSON.stringify({ decisions: decisions() }) }); };
+  const go2 = async (action) => {
+    try { if (action) { await save(); await api(`/api/pr/reviews/${rid}/continue`, { method: "POST", body: JSON.stringify({ action }) }); openRun(rid); } else { await save(); toast("Decisions saved."); } await renderPRResult(rid); }
+    catch (e) { const m = $("#prMsg"); if (m) m.textContent = e.message; toast(e.message, 9000); }
+  };
+  if ($("#prSave")) $("#prSave").onclick = () => go2(null);
+  if ($("#prFix")) $("#prFix").onclick = () => go2("fix");
+  if ($("#prFinish")) $("#prFinish").onclick = () => go2("finish");
+  if ($("#prCopy")) $("#prCopy").onclick = async () => {
+    const { markdown } = await api(`/api/pr/reviews/${rid}/report`);
+    try { await navigator.clipboard.writeText(markdown); toast("Copied. Paste it into the pull request description."); } catch { toast("Copy failed."); }
+  };
+}
+$("#btnPR").onclick = () => openPR(null);
+
 // --- boot -----------------------------------------------------------------------------------------
 
 function renderWelcome() {
@@ -680,7 +832,9 @@ function renderWelcome() {
     const q = new URLSearchParams(location.search);
     const sid = q.get("story") || store.get("story");
     const view = ["understand", "analyze", "implement", "review", "ship", "history"].includes(q.get("view")) ? q.get("view") : null;
-    if (sid && S.ov.stories.some((s) => s.id === sid)) await openStory(sid, view);
+    if (q.get("view") === "pr" || q.get("pr")) await openPR(q.get("pr") || null);
+    else if (sid && S.ov.stories.some((s) => s.id === sid)) await openStory(sid, view);
+    else if (store.get("pr")) await openPR(store.get("pr")).catch(() => openPR(null));
     else renderWelcome();
     if (q.get("panel") === "help") openHelp();
     else if (q.get("panel") === "setup") openSetup();
