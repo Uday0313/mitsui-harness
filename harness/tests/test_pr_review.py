@@ -358,6 +358,7 @@ class StudioRuns(unittest.TestCase):
         self.assertEqual(f["F01"]["status"], "fixed")
         self.assertTrue(f["F01"]["fixed_in"])
         self.assertEqual(f["F02"]["verification"], "rejected")          # the nit
+        self.assertEqual((f["F02"]["status"], f["F02"]["decided_by"]), ("false_positive", "verifier"))
         self.assertEqual(f["F03"]["late"], 1)                            # outside the fix diff: never blocks
         steps = {s["name"]: s["status"] for s in self.db.steps(rid)}
         self.assertEqual(steps["fix_1"], "ok")

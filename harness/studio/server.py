@@ -291,7 +291,8 @@ def pr_get(rid: str) -> dict:
     if not pr:
         raise HTTPException(404, "unknown PR review")
     r = db.run(rid)
-    pr["findings"] = db.findings(rid)
+    sc = r["context"]["pr"]
+    pr["findings"] = [{**f, "frozen": runner_mod.pr_review.frozen(sc, f["file"])} for f in db.findings(rid)]
     pr["result"] = r["result"]
     pr["active"] = runner.active == rid
     pr["stat"] = r["context"]["pr"].get("stat", "")

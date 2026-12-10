@@ -688,13 +688,18 @@ function colorDiff(text) {
 // --- PR review ------------------------------------------------------------------------------------
 
 const SEV_ORDER = { critical: 0, major: 1, minor: 2, nit: 3 };
-const STATUS_LABEL = { open: "open", accepted: "fix it", fixed: "fixed", reopened: "reopened (fix did not hold)", wont_fix: "won't fix", false_positive: "false positive", deferred: "deferred" };
+const STATUS_LABEL = { open: "not decided", accepted: "fix it", fixed: "fixed", reopened: "reopened (fix did not hold)", wont_fix: "won't fix", false_positive: "false positive", deferred: "deferred" };
 const VERDICT = {
   ready: ["ok", "Ready for PR", "No open critical or major findings."],
   blocked: ["bad", "Not ready: must-fix findings remain", "Fix them, or record why they will not be fixed."],
   stalled: ["bad", "Stopped: the fixes were not converging", "A fix round did not reduce the must-fix findings, so Studio stopped instead of looping. Decide the rest yourself."],
   pending: ["info", "Review in progress", ""],
 };
+// What the Decision column shows: a finding the verifier rejected reads "false positive" (by the
+// verifier) until a person decides otherwise; an open must-fix reads "fix it".
+const shown = (f) => (f.status === "open" && f.verification === "rejected") ? "false_positive"
+  : (f.status === "reopened" ? "accepted" : f.status);
+const decider = (f) => f.decided_by || (f.status === "open" && f.verification === "rejected" ? "verifier" : "");
 const isBlocking = (f) => ["open", "accepted", "reopened"].includes(f.status) && ["critical", "major"].includes(f.severity) && f.verification !== "rejected" && !f.late;
 
 async function openPR(rid, preset) {
@@ -785,7 +790,7 @@ async function renderPRResult(rid) {
         <td><b>${esc(f.code)}</b> ${esc(f.title)}<details><summary class="small muted">details</summary><div class="more">${esc(f.detail || "")}${f.suggestion ? `\n\nSuggested fix: ${esc(f.suggestion)}` : ""}${f.anchor ? `\n\nCode: ${esc(f.anchor)}` : ""}</div></details></td>
         <td class="loc">${esc(f.file || "(general)")}${f.line ? `:${f.line}` : ""}</td>
         <td class="small">${esc(f.source)}${f.verification === "confirmed" ? " · ✓ verified" : f.verification === "rejected" ? " · ✗ rejected" : " · not verified"}${f.verify_note ? `<div class="muted">${esc(f.verify_note)}</div>` : ""}${f.fixed_in ? `<div class="muted">fixed in ${esc(f.fixed_in.slice(0, 10))}</div>` : ""}</td>
-        <td>${editable && f.status !== "fixed" ? `<select data-code="${esc(f.code)}" class="prDec">${["open", "accepted", "wont_fix", "false_positive", "deferred"].map((s) => `<option value="${s}" ${(f.status === s || (f.status === "reopened" && s === "accepted")) ? "selected" : ""}>${esc(STATUS_LABEL[s])}</option>`).join("")}</select>` : esc(STATUS_LABEL[f.status] || f.status)}${f.decided_by ? `<div class="small muted">by ${esc(f.decided_by)}</div>` : ""}</td>
+        <td>${editable && f.status !== "fixed" ? `<select data-code="${esc(f.code)}" data-was="${esc(shown(f))}" class="prDec">${["open", "accepted", "wont_fix", "false_positive", "deferred"].map((s) => `<option value="${s}" ${shown(f) === s ? "selected" : ""}>${esc(STATUS_LABEL[s])}</option>`).join("")}</select>` : esc(STATUS_LABEL[f.status] || f.status)}${decider(f) ? `<div class="small muted">by ${esc(decider(f))}</div>` : ""}${f.frozen && ["open", "accepted", "reopened"].includes(shown(f)) && f.verification !== "rejected" ? `<div class="small muted" title="In the answer key: Kiro may not edit it">harness file: you fix it</div>` : ""}</td>
         <td>${editable && f.status !== "fixed" ? `<input class="prNote" data-code="${esc(f.code)}" value="${esc(f.decision_note || "")}" placeholder="${isBlocking(f) ? "required to skip a must-fix" : ""}">` : esc(f.decision_note || "")}</td></tr>`; }).join("")}
       </tbody></table></div>` : `<p class="muted">${running ? "No findings yet. Kiro is reviewing; watch Live progress." : "No findings."}</p>`}
     ${editable && rows.length ? `<div class="row"><button class="btn" id="prSave">Save decisions</button>
@@ -795,10 +800,18 @@ async function renderPRResult(rid) {
     <details class="box"><summary>Files in this change (${(p.files || []).length})</summary><pre class="diff">${esc(p.stat || "")}</pre></details>`;
   $("#prNew").onclick = (e) => { e.preventDefault(); S.prView = { rid: null }; store.set("pr", ""); renderPR(); };
   $("#prLog").onclick = (e) => { e.preventDefault(); openRun(rid); };
-  const decisions = () => [...document.querySelectorAll(".prDec")].map((s) => ({ code: s.dataset.code, status: s.value, note: (document.querySelector(`.prNote[data-code="${s.dataset.code}"]`) || {}).value || "" }));
-  const save = async () => { await api(`/api/pr/reviews/${rid}/findings`, { method: "PUT", body: JSON.stringify({ decisions: decisions() }) }); };
+  // Only rows a person changed are sent, so untouched findings are not recorded as decided by a human.
+  const decisions = () => [...document.querySelectorAll(".prDec")].map((s) => {
+    const note = document.querySelector(`.prNote[data-code="${s.dataset.code}"]`);
+    return { code: s.dataset.code, status: s.value, note: note ? note.value : "", changed: s.value !== s.dataset.was || (note && note.value !== note.defaultValue) };
+  }).filter((d) => d.changed).map(({ changed, ...d }) => d);
+  const save = async () => { const d = decisions(); if (d.length) await api(`/api/pr/reviews/${rid}/findings`, { method: "PUT", body: JSON.stringify({ decisions: d }) }); return d.length; };
+  const dirty = () => [...document.querySelectorAll(".prDec")].some((s) => s.value !== s.dataset.was)
+    || [...document.querySelectorAll(".prNote")].some((i) => i.value !== i.defaultValue);
+  const mark = () => { const m = $("#prMsg"); if (m) m.textContent = dirty() ? "Unsaved changes: click Save decisions." : ""; };
+  document.querySelectorAll(".prDec, .prNote").forEach((el) => el.addEventListener("input", mark));
   const go2 = async (action) => {
-    try { if (action) { await save(); await api(`/api/pr/reviews/${rid}/continue`, { method: "POST", body: JSON.stringify({ action }) }); openRun(rid); } else { await save(); toast("Decisions saved."); } await renderPRResult(rid); }
+    try { if (action) { await save(); await api(`/api/pr/reviews/${rid}/continue`, { method: "POST", body: JSON.stringify({ action }) }); openRun(rid); } else { const n = await save(); toast(n ? `Saved ${n} decision(s).` : "Nothing changed to save."); } await renderPRResult(rid); }
     catch (e) { const m = $("#prMsg"); if (m) m.textContent = e.message; toast(e.message, 9000); }
   };
   if ($("#prSave")) $("#prSave").onclick = () => go2(null);

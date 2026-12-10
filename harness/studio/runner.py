@@ -789,6 +789,9 @@ class Runner:
                 v = res["verdicts"].get(f["code"]) or {"verdict": "confirmed", "severity": None,
                                                        "reason": "no verdict returned; kept as raised"}
                 fields = {"verification": v["verdict"], "verify_note": v["reason"]}
+                if v["verdict"] == "rejected" and f["status"] == "open":
+                    # The Decision column shows the verifier's call; a person can still overturn it.
+                    fields.update(status="false_positive", decided_by="verifier")
                 if v["severity"] and v["severity"] != f["severity"]:
                     fields["severity"] = v["severity"]
                     fields["verify_note"] = f"{f['severity']} → {v['severity']}: {v['reason']}"
