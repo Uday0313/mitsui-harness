@@ -1,4 +1,4 @@
-"""harness-db: SQLite store for analysis and implementation runs.
+"""harness-db: SQLite store for analysis, implementation and PR review runs.
 
 Everything a run needs to resume after a stop or a crash is here: the run row (story,
 branch, base ref, target repo, the loop context as JSON), one row per step with its
@@ -22,7 +22,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
     id            TEXT PRIMARY KEY,
     story_id      TEXT NOT NULL,
-    kind          TEXT NOT NULL,            -- analysis | implementation
+    kind          TEXT NOT NULL,            -- analysis | implementation | pr_review
     status        TEXT NOT NULL,            -- queued | running | awaiting_review | completed | failed | stopped | interrupted | rejected | discarded
     branch        TEXT,
     base_ref      TEXT,
@@ -63,6 +63,59 @@ CREATE TABLE IF NOT EXISTS events (
     text      TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_run ON events(run_id, id);
+
+-- PR review (harness/pr_review.py): one row per review run (runs.kind = 'pr_review') ...
+CREATE TABLE IF NOT EXISTS pr_reviews (
+    run_id        TEXT PRIMARY KEY,
+    repo          TEXT NOT NULL,
+    branch        TEXT NOT NULL,
+    base_name     TEXT,
+    base_ref      TEXT NOT NULL,
+    head_ref      TEXT,
+    include_uncommitted INTEGER DEFAULT 1,
+    run_validator INTEGER DEFAULT 1,
+    auto_fix      INTEGER DEFAULT 1,
+    max_rounds    INTEGER DEFAULT 2,
+    round         INTEGER DEFAULT 0,
+    verdict       TEXT DEFAULT 'pending',   -- pending | ready | blocked | stalled
+    reason        TEXT,
+    counts_json   TEXT,
+    rounds_json   TEXT NOT NULL DEFAULT '[]',
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS pr_reviews_branch ON pr_reviews(repo, branch, created_at);
+
+-- ... and one row per finding. `fingerprint` carries human decisions to later reviews of the branch.
+CREATE TABLE IF NOT EXISTS pr_findings (
+    run_id        TEXT NOT NULL,
+    code          TEXT NOT NULL,            -- F01, F02 ... within the run
+    repo          TEXT NOT NULL,
+    branch        TEXT NOT NULL,
+    fingerprint   TEXT NOT NULL,
+    severity      TEXT NOT NULL,            -- critical | major | minor | nit
+    category      TEXT,
+    file          TEXT,
+    line          INTEGER,
+    anchor        TEXT,
+    title         TEXT NOT NULL,
+    detail        TEXT,
+    suggestion    TEXT,
+    source        TEXT,                     -- kiro | claude | validator
+    verification  TEXT DEFAULT 'pending',   -- pending | confirmed | rejected
+    verify_note   TEXT,
+    status        TEXT DEFAULT 'open',      -- open | accepted | fixed | reopened | wont_fix | false_positive | deferred
+    late          INTEGER DEFAULT 0,        -- raised in a fix round outside the fix diff: never blocks
+    decided_by    TEXT,                     -- human | auto | carried
+    decision_note TEXT,
+    fixed_in      TEXT,
+    first_round   INTEGER DEFAULT 0,
+    last_round    INTEGER DEFAULT 0,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL,
+    PRIMARY KEY (run_id, code)
+);
+CREATE INDEX IF NOT EXISTS pr_findings_fp ON pr_findings(repo, branch, fingerprint);
 
 CREATE TABLE IF NOT EXISTS answers (
     story_id   TEXT NOT NULL,
@@ -186,7 +239,7 @@ class DB:
             args = (story_id,)
         sql += " GROUP BY r.kind"
         out = {"analysis": {"input": 0, "output": 0}, "implementation": {"input": 0, "output": 0},
-               "any_reported": False}
+               "pr_review": {"input": 0, "output": 0}, "any_reported": False}
         for r in self._q(sql, args):
             out[r["kind"]] = {"input": r["i"], "output": r["o"]}
             out["any_reported"] = out["any_reported"] or bool(r["rep"])
@@ -201,6 +254,89 @@ class DB:
     def events(self, rid: str, after: int = 0, limit: int = 500) -> List[dict]:
         return [dict(r) for r in self._q(
             "SELECT * FROM events WHERE run_id=? AND id>? ORDER BY id LIMIT ?", (rid, after, limit))]
+
+    # --- PR reviews -----------------------------------------------------------------------
+
+    def create_pr_review(self, rid: str, **fields: Any) -> None:
+        cols = {"run_id": rid, "created_at": now(), "updated_at": now(), **fields}
+        self._x(f"INSERT INTO pr_reviews ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+                tuple(cols.values()))
+
+    def update_pr_review(self, rid: str, **fields: Any) -> None:
+        if not fields:
+            return
+        fields["updated_at"] = now()
+        for k in ("counts", "rounds"):
+            if k in fields:
+                fields[f"{k}_json"] = json.dumps(fields.pop(k), default=str)
+        self._x(f"UPDATE pr_reviews SET {', '.join(f'{k}=?' for k in fields)} WHERE run_id=?",
+                (*fields.values(), rid))
+
+    def pr_review(self, rid: str) -> Optional[dict]:
+        rows = self._q("SELECT p.*, r.status, r.story_id, r.error FROM pr_reviews p JOIN runs r ON r.id=p.run_id "
+                       "WHERE p.run_id=?", (rid,))
+        return _pr_dict(rows[0]) if rows else None
+
+    def pr_reviews(self, repo: Optional[str] = None, branch: Optional[str] = None, limit: int = 50) -> List[dict]:
+        sql = ("SELECT p.*, r.status, r.story_id, r.error FROM pr_reviews p JOIN runs r ON r.id=p.run_id")
+        where, args = [], []
+        if repo:
+            where.append("p.repo=?")
+            args.append(repo)
+        if branch:
+            where.append("p.branch=?")
+            args.append(branch)
+        sql += (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY p.created_at DESC LIMIT ?"
+        return [_pr_dict(r) for r in self._q(sql, (*args, limit))]
+
+    def findings(self, rid: str) -> List[dict]:
+        return [dict(r) for r in self._q("SELECT * FROM pr_findings WHERE run_id=? ORDER BY code", (rid,))]
+
+    def add_finding(self, rid: str, repo: str, branch: str, f: dict, round_no: int) -> str:
+        """Insert a finding with the run's next code (F01, F02 ...). Returns the code."""
+        with self._lock:
+            n = self._q("SELECT COUNT(*) AS n FROM pr_findings WHERE run_id=?", (rid,))[0]["n"]
+            code = f"F{n + 1:02d}"
+            cols = {"run_id": rid, "code": code, "repo": repo, "branch": branch,
+                    "first_round": round_no, "last_round": round_no, "created_at": now(), "updated_at": now()}
+            for k in ("fingerprint", "severity", "category", "file", "line", "anchor", "title", "detail",
+                      "suggestion", "source", "verification", "verify_note", "status", "late", "decided_by",
+                      "decision_note", "fixed_in"):
+                if k in f and f[k] is not None:
+                    cols[k] = int(f[k]) if k == "late" else f[k]
+            self._x(f"INSERT INTO pr_findings ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+                    tuple(cols.values()))
+        return code
+
+    def update_finding(self, rid: str, code: str, **fields: Any) -> None:
+        if not fields:
+            return
+        fields["updated_at"] = now()
+        self._x(f"UPDATE pr_findings SET {', '.join(f'{k}=?' for k in fields)} WHERE run_id=? AND code=?",
+                (*fields.values(), rid, code))
+
+    def decided_findings(self, repo: str, branch: str, exclude_run: Optional[str] = None) -> List[dict]:
+        """Human decisions from earlier reviews of this branch: what later reviews must treat as
+        settled. The latest human decision per fingerprint wins, so a finding a person later
+        re-opened or accepted is no longer settled."""
+        rows = self._q("SELECT * FROM pr_findings WHERE repo=? AND branch=? AND run_id<>? AND "
+                       "decided_by IN ('human','carried') ORDER BY updated_at DESC, run_id DESC",
+                       (repo, branch, exclude_run or ""))
+        seen, out = set(), []
+        for r in rows:
+            if r["fingerprint"] in seen:
+                continue
+            seen.add(r["fingerprint"])
+            if r["status"] in ("wont_fix", "false_positive", "deferred"):
+                out.append(dict(r))
+        return out
+
+
+def _pr_dict(row: sqlite3.Row) -> dict:
+    d = dict(row)
+    d["counts"] = json.loads(d.pop("counts_json")) if d.get("counts_json") else None
+    d["rounds"] = json.loads(d.pop("rounds_json") or "[]")
+    return d
 
 
 def _run_dict(row: sqlite3.Row) -> dict:

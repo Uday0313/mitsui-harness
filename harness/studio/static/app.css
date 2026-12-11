@@ -244,3 +244,19 @@ details.box > summary { cursor: pointer; font-weight: 600; }
 @media (max-width: 640px) { .gloss { grid-template-columns: 1fr; } .gloss dd { margin-bottom: 6px; } }
 
 .toast { position: fixed; bottom: 16px; right: 16px; background: var(--ink); color: var(--panel); padding: 10px 14px; border-radius: 8px; max-width: min(520px, calc(100vw - 32px)); white-space: pre-wrap; z-index: 20; }
+
+/* --- PR review ------------------------------------------------------------------------------- */
+.sev { display: inline-block; min-width: 58px; text-align: center; border-radius: 999px; padding: 1px 8px; font-size: 11.5px; font-weight: 650; text-transform: uppercase; letter-spacing: .02em; }
+.sev.critical { background: var(--bad); color: #fff; }
+.sev.major { background: var(--bad-soft); color: var(--bad); }
+.sev.minor { background: var(--warn-soft); color: var(--warn); }
+.sev.nit { background: var(--chip); color: var(--muted); }
+.findings { width: 100%; border-collapse: collapse; font-size: 13px; }
+.findings td, .findings th { border-bottom: 1px solid var(--line); padding: 6px 6px; vertical-align: top; text-align: left; }
+.findings tr.dim td { opacity: .55; }
+.findings select, .findings input { font: inherit; font-size: 12.5px; width: 100%; }
+.findings .loc { font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; }
+.findings details summary { cursor: pointer; }
+.findings .more { white-space: pre-wrap; font-size: 12.5px; margin-top: 6px; }
+.prcounts { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.prform { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 16px; }

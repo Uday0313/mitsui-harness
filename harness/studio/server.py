@@ -66,6 +66,8 @@ def overview() -> dict:
 def environment() -> dict:
     return {
         "kiro_cli": shutil.which(os.getenv("KIRO_CLI_PATH", "kiro-cli")),
+        "claude_cli": runner_mod.pr_review.find_claude(),
+        "pr_verifier": os.getenv("PR_REVIEW_VERIFIER", "claude"),
         "auto_approve": os.getenv("AEW_AUTO_APPROVE", "").lower() in ("1", "true", "yes"),
         "npm": shutil.which("npm"),
         "bash": runner_mod.rpb.find_bash(),
@@ -223,6 +225,9 @@ def diff(rid: str) -> dict:
             "push_cmd": ("git push -u origin " if target == ROOT else f"git -C {r['target_repo']} push -u origin ")
                         + r["branch"],
             "compare_url": _compare_url(target, r["branch"]),
+            "record_branch": r["context"].get("record_branch", ""),
+            "record_push_cmd": f"git push -u origin {r['context']['record_branch']}" if r["context"].get("record_branch") else "",
+            "record_compare_url": _compare_url(ROOT, r["context"]["record_branch"]) if r["context"].get("record_branch") else "",
             "record_cmd": ("uv run --with-requirements harness/drivers/requirements.txt python "
                            f"harness/run_story.py record {r['story_id']}") if target != ROOT else ""}
 
@@ -230,6 +235,123 @@ def diff(rid: str) -> dict:
 @app.post("/api/runs/{rid}/review")
 def review(rid: str, body: ReviewBody) -> dict:
     return _guard(runner.complete_review, rid, body.action, body.note)
+
+
+# --- PR review (harness/pr_review.py) --------------------------------------------------------
+
+class PRStartBody(BaseModel):
+    repo: str
+    base: str = ""
+    include_uncommitted: bool = True
+    run_validator: bool = True
+    auto_fix: bool = True
+    max_rounds: int = runner_mod.pr_review.MAX_FIX_ROUNDS
+
+
+class PRDecision(BaseModel):
+    code: str
+    status: str
+    note: str = ""
+
+
+class PRDecisionsBody(BaseModel):
+    decisions: list[PRDecision]
+
+
+class PRSplitBody(BaseModel):
+    keep: str
+    versions: dict[str, str] = {}
+
+
+class PRSplitRepoBody(PRSplitBody):
+    repo: str
+    base: str = ""
+
+
+class PRContinueBody(BaseModel):
+    action: str          # fix | finish
+
+
+@app.get("/api/pr/targets")
+def pr_targets() -> dict:
+    return {"repos": [runner_mod.pr_review.target_info(r) for r in runner_mod.pr_review.REPOS],
+            "max_rounds": runner_mod.pr_review.MAX_FIX_ROUNDS,
+            "claude": runner_mod.pr_review.find_claude(),
+            "verifier": os.getenv("PR_REVIEW_VERIFIER", "claude")}
+
+
+@app.post("/api/pr/preflight")
+def pr_preflight(body: PRStartBody) -> dict:
+    errors, sc = runner.pr_preflight(body.repo, body.base, body.include_uncommitted, body.max_rounds)
+    return {"ok": not errors, "errors": errors,
+            "scope": {k: sc[k] for k in ("branch", "base_name", "base", "files", "skipped", "chunks", "story", "frozen")} | {"mixed": sc.get("mixed")} if sc else None}
+
+
+@app.post("/api/pr/reviews")
+def pr_start(body: PRStartBody) -> dict:
+    return {"run_id": _guard(runner.start_pr_review, body.repo, body.base, body.include_uncommitted,
+                             body.run_validator, body.auto_fix, body.max_rounds)}
+
+
+@app.get("/api/pr/reviews")
+def pr_list(repo: str = "", branch: str = "") -> list:
+    return db.pr_reviews(repo or None, branch or None)
+
+
+@app.get("/api/pr/reviews/{rid}")
+def pr_get(rid: str) -> dict:
+    pr = db.pr_review(rid)
+    if not pr:
+        raise HTTPException(404, "unknown PR review")
+    r = db.run(rid)
+    sc = r["context"]["pr"]
+    pr["findings"] = [{**f, "frozen": runner_mod.pr_review.frozen(sc, f["file"])} for f in db.findings(rid)]
+    pr["result"] = r["result"]
+    pr["active"] = runner.active == rid
+    pr["fix"] = runner.pr_fix_info(rid)
+    pr["mixed"] = sc.get("mixed")
+    pr["split"] = r["context"].get("split")
+    pr["stat"] = r["context"]["pr"].get("stat", "")
+    pr["files"] = r["context"]["pr"].get("files", [])
+    return pr
+
+
+@app.put("/api/pr/reviews/{rid}/findings")
+def pr_decide(rid: str, body: PRDecisionsBody) -> dict:
+    return {"findings": _guard(runner.pr_decide, rid, [d.model_dump() for d in body.decisions])}
+
+
+@app.post("/api/pr/reviews/{rid}/continue")
+def pr_continue(rid: str, body: PRContinueBody) -> dict:
+    _guard(runner.pr_continue, rid, body.action)
+    return {"ok": True}
+
+
+@app.post("/api/pr/reviews/{rid}/fix")
+def pr_fix_more(rid: str) -> dict:
+    _guard(runner.pr_fix_more, rid)
+    return {"ok": True}
+
+
+@app.post("/api/pr/reviews/{rid}/split")
+def pr_split(rid: str, body: PRSplitBody) -> dict:
+    return {"split": _guard(runner.pr_split, rid, body.keep, body.versions)}
+
+
+@app.post("/api/pr/split")
+def pr_split_repo(body: PRSplitRepoBody) -> dict:
+    return {"split": _guard(runner.split_branch, body.repo, body.base, body.keep, body.versions)}
+
+
+@app.get("/api/pr/reviews/{rid}/report")
+def pr_report(rid: str) -> dict:
+    r = db.run(rid)
+    if not r or r["kind"] != "pr_review":
+        raise HTTPException(404, "unknown PR review")
+    ctx = r["context"]
+    findings = db.findings(rid)
+    v = (r["result"] or {}).get("verdict") or runner_mod.pr_review.verdict(findings)
+    return {"markdown": runner_mod.pr_review.report(ctx["pr"], findings, ctx["rounds"], v)}
 
 
 @app.get("/api/runs/{rid}/events")

@@ -27,6 +27,20 @@ prompts get the named variables they declare (`issue`, `classification`, `plan_f
 are real checks; `commit_tests`/`commit` must produce a commit, and `commit` needs APPROVE.
 `harness/tests/test_prompt_contracts.py` fails if a driver and a template disagree again.
 
+**PR review (2026-12-10).** External Claude and Kiro PR reviews kept raising critical and major
+items, because the in-loop `review` step checks the change against the plan and labels general
+defects NON-BLOCKING. In every completed Studio build it said APPROVE with 0 blocking and 5 to 8
+non-blocking findings, and those findings were then discarded. `harness/pr_review.py` adds a
+pull-request review:
+- Kiro reviews with PR severities (critical, major, minor, nit).
+- Claude Code, read-only, verifies the findings: the one sanctioned non-Kiro agent, decided by Soma.
+- The Kiro builder fixes the verified critical and major findings in at most 2 rounds.
+
+Fix rounds re-check only the fix diff, human decisions carry over by fingerprint, and a round
+that does not help stops the loop. Results are kept in harness-db (`pr_reviews`, `pr_findings`).
+It runs from Studio (see `harness/studio/README.md`). It is local only: nothing is posted to
+GitHub, and `plan_build` is unchanged.
+
 **Prerequisites:** Node.js LTS with npm, `kiro-cli` on PATH (signed in), `uv`, and
 `AEW_AUTO_APPROVE=1` in the shell you run from. See the root `README.md` for setup.
 
