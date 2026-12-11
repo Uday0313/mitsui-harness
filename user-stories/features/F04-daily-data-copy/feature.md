@@ -42,7 +42,7 @@ Source: `WDA-POC-Feature-List.md`, F4. Data flow steps D1 to D6 and the load run
 | [F04-S04](stories/F04-S04-sandbox-source-databases.md) | Build sandbox source databases with synthetic data | build | agent | project-mep-AWS-Code | none | ready |
 | [F04-S05](stories/F04-S05-load-staging-into-s3-tables.md) | Load staged files into S3 Tables with a name map | build | agent | project-mep-AWS-Code | none | done |
 | [F04-S06](stories/F04-S06-row-count-check.md) | Compare row counts after each load | build | agent | project-mep-AWS-Code | none | done |
-| [F04-S07](stories/F04-S07-load-alarms-and-notifications.md) | Add load alarms and the email topic | build | agent | project-mep-AWS-Code | none | ready |
+| [F04-S07](stories/F04-S07-load-alarms-and-notifications.md) | Add load alarms and the email topic | build | agent | project-mep-AWS-Code | none | done |
 | [F04-S08](stories/F04-S08-daily-load-orchestration.md) | Orchestrate and schedule the daily load | build | agent | project-mep-AWS-Code | none | ready |
 | [F04-S09](stories/F04-S09-connect-sources-and-first-loads.md) | Connect to Mitsui sources and run the first full loads | integrate | mixed | project-mep-AWS-Code | DEP-07, DEP-08, DEP-09 (DEP-05 resolved 2026-12-03) | blocked |
 | [F04-S10](stories/F04-S10-sdedbprod-currency-and-geometry.md) | Decide the SDEDBPROD approach and prove current edits load | integrate | mixed | planning | DEP-11 | blocked |
