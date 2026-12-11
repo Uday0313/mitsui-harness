@@ -258,6 +258,16 @@ class PRDecisionsBody(BaseModel):
     decisions: list[PRDecision]
 
 
+class PRSplitBody(BaseModel):
+    keep: str
+    versions: dict[str, str] = {}
+
+
+class PRSplitRepoBody(PRSplitBody):
+    repo: str
+    base: str = ""
+
+
 class PRContinueBody(BaseModel):
     action: str          # fix | finish
 
@@ -300,6 +310,7 @@ def pr_get(rid: str) -> dict:
     pr["active"] = runner.active == rid
     pr["fix"] = runner.pr_fix_info(rid)
     pr["mixed"] = sc.get("mixed")
+    pr["split"] = r["context"].get("split")
     pr["stat"] = r["context"]["pr"].get("stat", "")
     pr["files"] = r["context"]["pr"].get("files", [])
     return pr
@@ -320,6 +331,16 @@ def pr_continue(rid: str, body: PRContinueBody) -> dict:
 def pr_fix_more(rid: str) -> dict:
     _guard(runner.pr_fix_more, rid)
     return {"ok": True}
+
+
+@app.post("/api/pr/reviews/{rid}/split")
+def pr_split(rid: str, body: PRSplitBody) -> dict:
+    return {"split": _guard(runner.pr_split, rid, body.keep, body.versions)}
+
+
+@app.post("/api/pr/split")
+def pr_split_repo(body: PRSplitRepoBody) -> dict:
+    return {"split": _guard(runner.split_branch, body.repo, body.base, body.keep, body.versions)}
 
 
 @app.get("/api/pr/reviews/{rid}/report")

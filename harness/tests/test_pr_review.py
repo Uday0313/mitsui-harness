@@ -579,6 +579,43 @@ class StudioRuns(unittest.TestCase):
         finally:
             pr_review.mixed_scope = real
 
+    def test_studio_splits_a_mixed_branch_without_rewriting_history(self):
+        parent = tempfile.mkdtemp(prefix="pr-split-")
+        real = pr_review.REPOS["planning"]
+        story = "user-stories/features/F04-daily/stories/F04-S07-load-alarms.md"
+        try:
+            sh(parent, "git", "init", "-q", "-b", "main")
+            write(parent, story, "status: ready\n")
+            commit(parent, "base")
+            sh(parent, "git", "checkout", "-qb", "harness/pr-review")
+            write(parent, story, "status: done\n")
+            commit(parent, "Record F04-S07 done", story)
+            done = sh(parent, "git", "rev-parse", "--short", "HEAD")
+            write(parent, "harness/pr_review.py", "X = 1\n")
+            commit(parent, "harness work", "harness/pr_review.py")
+            write(parent, story, "status: ready\n- evidence pending\n")
+            commit(parent, "revert to ready", story)
+            before = sh(parent, "git", "rev-parse", "HEAD")
+            pr_review.REPOS["planning"] = parent
+            sc = pr_review.scope("planning", "main", include_uncommitted=False)
+            self.assertEqual(sc["mixed"]["keep"], "harness")
+            with self.assertRaisesRegex(pr_review.PRReviewError, "not one of"):
+                pr_review.split("planning", "main", "nonsense")
+            res = pr_review.split("planning", "main", "harness", {"story F04-S07": done})
+            self.assertEqual([r["branch"] for r in res], ["record/F04-S07", "harness/pr-review"])
+            self.assertEqual(sh(parent, "git", "show", f"record/F04-S07:{story}"), "status: done")
+            self.assertEqual(sh(parent, "git", "rev-list", "--count", "main..record/F04-S07"), "1")
+            self.assertEqual(sh(parent, "git", "diff", "--name-only", "main", "HEAD"), "harness/pr_review.py")
+            self.assertEqual(sh(parent, "git", "rev-parse", "HEAD~1"), before)          # history kept
+            self.assertEqual(sh(parent, "git", "status", "--porcelain"), "")
+            self.assertEqual(sh(parent, "git", "worktree", "list").count("\n"), 0)
+            self.assertIsNone(pr_review.scope("planning", "main", include_uncommitted=False)["mixed"])
+            with self.assertRaisesRegex(pr_review.PRReviewError, "one piece of work"):
+                pr_review.split("planning", "main", "harness")
+        finally:
+            pr_review.REPOS["planning"] = real
+            rmtree(parent)
+
     def test_code_story_record_goes_to_its_own_branch(self):
         parent = tempfile.mkdtemp(prefix="pr-record-")
         real_root = self.runner_mod.ROOT

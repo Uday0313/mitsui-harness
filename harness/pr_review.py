@@ -764,10 +764,119 @@ def mixed_scope(repo: str, target: str, base: str, story: Optional[str], files: 
     for g, paths in groups.items():
         log_ = git(target, "log", "--format=%h %s", f"{base}..HEAD", "--", *paths)[1]
         out[g] = {"files": paths, "commits": [line for line in log_.splitlines() if line.strip()][:20]}
-    return {"groups": out,
+    return {"groups": out, "keep": suggest_keep(branch_name(target), out),
             "note": (f"this change mixes {len(out)} pieces of work ({', '.join(out)}); a pull request should carry "
                      "one. Split the branch so each piece has its own PR. Review-only still works; fix rounds are "
                      "refused, so Kiro does not commit more onto the mixed branch")}
+
+
+def branch_name(target: str) -> str:
+    return git(target, "rev-parse", "--abbrev-ref", "HEAD")[1].strip()
+
+
+def suggest_keep(branch: str, groups: Dict[str, Any]) -> str:
+    """The piece of work the branch is named for stays; otherwise the largest one."""
+    if branch.startswith("harness/") and "harness" in groups:
+        return "harness"
+    sid = story_from_branch(branch)
+    if sid and f"story {sid}" in groups:
+        return f"story {sid}"
+    return max(groups, key=lambda g: len(groups[g]["files"]))
+
+
+def split_branch_for(group: str, branch: str) -> str:
+    """Where a moved piece of work goes: a story record to `record/<story>` (the branch Studio
+    approval uses), anything else to `split/<group>-from-<branch>`."""
+    if group.startswith("story "):
+        return f"record/{group.split(' ', 1)[1]}"
+    return "split/" + re.sub(r"[^\w.-]+", "-", f"{group}-from-{branch}").strip("-")
+
+
+def _exists(target: str, rev: str, path: str) -> bool:
+    return git(target, "cat-file", "-e", f"{rev}:{path}")[0] == 0
+
+
+def _take(wt: str, rev: str, paths: List[str]) -> None:
+    """Make `paths` in worktree `wt` what they are at `rev` (deleted if absent there), staged."""
+    for p in paths:
+        if _exists(wt, rev, p):
+            must(wt, "checkout", rev, "--", p)
+        else:
+            must(wt, "rm", "-q", "--ignore-unmatch", "--", p)
+
+
+def split(repo: str, base: str, keep: str, versions: Optional[Dict[str, str]] = None) -> List[dict]:
+    """Split a mixed branch without rewriting history: each piece of work other than `keep`
+    gets its own branch from `base` with one commit carrying its files (as they are at HEAD, or
+    at the commit chosen in `versions[group]`), and one commit on this branch puts those files
+    back as they are at `base`. The pull request of this branch then carries only `keep`."""
+    target = resolve_repo(repo)
+    branch = current_branch(target)
+    if branch in ("HEAD", "main", "master"):
+        raise PRReviewError(f"{repo} is on {branch}; check out the branch to split")
+    dirty = changed_paths(target)
+    if dirty:
+        raise PRReviewError("commit or stash your uncommitted changes first: " + ", ".join(dirty[:5]))
+    base_sha = must(target, "rev-parse", "--verify", f"{base}^{{commit}}")
+    change = collect(target, base_sha, None, False)
+    mixed = mixed_scope(repo, target, base_sha, story_from_branch(branch), change["files"])
+    if not mixed:
+        raise PRReviewError(f"{branch} carries one piece of work; nothing to split")
+    if keep not in mixed["groups"]:
+        raise PRReviewError(f"`{keep}` is not one of: {', '.join(mixed['groups'])}")
+    versions = versions or {}
+    head = must(target, "rev-parse", "HEAD")
+    moves = []
+    for g, v in mixed["groups"].items():
+        if g == keep:
+            continue
+        rev = (versions.get(g) or "HEAD").strip()
+        if rev.startswith("-"):
+            raise PRReviewError(f"`{rev}` is not a commit")
+        rev = must(target, "rev-parse", "--verify", f"{rev}^{{commit}}")
+        if git(target, "merge-base", "--is-ancestor", rev, head)[0] != 0 or \
+                git(target, "merge-base", "--is-ancestor", base_sha, rev)[0] != 0:
+            raise PRReviewError(f"{rev[:10]} is not a commit of {branch} after {base}")
+        dest = split_branch_for(g, branch)
+        if dest == branch:
+            raise PRReviewError(f"{g} would move to {dest}, the branch being split")
+        moves.append({"group": g, "files": v["files"], "rev": rev, "branch": dest, "commits": v["commits"]})
+    # 1. every moved piece onto its own branch (temporary worktrees: this checkout is untouched)
+    import tempfile
+    for m in moves:
+        exists = git(target, "rev-parse", "--verify", "--quiet", f"refs/heads/{m['branch']}")[0] == 0
+        tmp = tempfile.mkdtemp(prefix="split-")
+        wt = os.path.join(tmp, "wt")
+        add = ("worktree", "add", wt, m["branch"]) if exists else ("worktree", "add", "-b", m["branch"], wt, base_sha)
+        code, out = git(target, *add)
+        if code != 0:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise PRReviewError(f"could not create {m['branch']}: {out[:300]}")
+        try:
+            _take(wt, m["rev"], m["files"])
+            if git(wt, "diff", "--cached", "--quiet")[0] == 0:
+                m["commit"] = None             # the branch already has these files as they are
+            else:
+                body = "Moved from " + branch + ":\n" + "\n".join(f"- {c}" for c in m["commits"])
+                must(wt, "commit", "-q", "-m", f"{m['group'].capitalize()}: moved out of {branch}", "-m", body)
+                m["commit"] = must(wt, "rev-parse", "--short", "HEAD")
+        except PRReviewError:
+            if not exists:
+                git(target, "worktree", "remove", "--force", wt)
+                git(target, "branch", "-D", m["branch"])
+            raise
+        finally:
+            git(target, "worktree", "remove", "--force", wt)
+            shutil.rmtree(tmp, ignore_errors=True)
+            git(target, "worktree", "prune")
+    # 2. this branch gives the moved files back their base version
+    paths = [p for m in moves for p in m["files"]]
+    _take(target, base_sha, paths)
+    must(target, "commit", "-q", "-m", f"Move {', '.join(m['group'] for m in moves)} out of this branch",
+         "-m", "\n".join(f"- {m['group']}: now on {m['branch']}" for m in moves))
+    kept = must(target, "rev-parse", "--short", "HEAD")
+    return [{"group": m["group"], "branch": m["branch"], "commit": m["commit"], "from": m["rev"][:10],
+             "files": m["files"]} for m in moves] + [{"group": keep, "branch": branch, "commit": kept, "kept": True}]
 
 
 def to_fix(findings: List[dict], auto: bool, sc: Optional[dict] = None) -> List[dict]:

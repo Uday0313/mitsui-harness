@@ -758,8 +758,10 @@ async function renderPRStart() {
     const sc = r.scope;
     $("#prPre").innerHTML = (r.errors.length ? r.errors.map((e) => `<li class="bad"><span class="ic">✗</span><div>${esc(e)}</div></li>`).join("") : "")
       + (sc ? `<li class="ok"><span class="ic">✓</span><div><b>${sc.files.length} changed file(s)</b> on <code>${esc(sc.branch)}</code> against ${esc(sc.base_name)} @ ${esc(sc.base.slice(0, 10))}${sc.story ? ` · story ${esc(sc.story)}` : ""}<span class="fix">${esc(sc.files.slice(0, 12).map((f) => f.path).join(", "))}${sc.files.length > 12 ? " …" : ""}${sc.skipped.length ? ` · not reviewed (generated): ${esc(sc.skipped.join(", "))}` : ""}</span></div></li>` : "")
-      + (sc && sc.mixed ? `<li class="${r.ok ? "info" : "bad"}"><span class="ic">!</span><div><b>Mixed change: ${Object.keys(sc.mixed.groups).length} pieces of work on one branch</b>${mixedList(sc.mixed)}</div></li>` : "")
+      + (sc && sc.mixed ? `<li class="${r.ok ? "info" : "bad"}"><span class="ic">!</span><div><b>Mixed change: ${Object.keys(sc.mixed.groups).length} pieces of work on one branch</b>${mixedList(sc.mixed)}${splitForm(sc.mixed)}</div></li>` : "")
       + (sc && sc.frozen?.length ? `<li class="info"><span class="ic">!</span><div><b>${sc.frozen.length} frozen harness file(s)</b><span class="fix">Reviewed, but Kiro may not fix them (answer key): ${esc(sc.frozen.slice(0, 8).join(", "))}${sc.frozen.length > 8 ? " …" : ""}. Findings there are left for you.</span></div></li>` : "");
+    wireSplit((keep, versions) => api("/api/pr/split", { method: "POST", body: JSON.stringify({ ...body(), keep, versions }) }),
+      async (res) => { toast("Branch split: " + res.split.filter((x) => !x.kept).map((x) => `${x.group} → ${x.branch}`).join(", ")); await check(); });
     $("#prStart").disabled = !r.ok;
     $("#prHint").textContent = r.ok ? "Runs in the background; watch it in Live progress." : "Fix the items marked ✗ first.";
   };
@@ -774,6 +776,29 @@ async function renderPRStart() {
   check();
 }
 
+function splitForm(m) {
+  const groups = Object.keys(m.groups), keep = m.keep || groups[0];
+  const moved = (g) => g.startsWith("story ") ? `record/${g.slice(6)}` : `split/${g.replace(/[^\w.-]+/g, "-")}-from-…`;
+  return `<h4>Split it here</h4><p class="small muted">Studio gives every other piece its own branch from the base, with one commit, and adds one commit here that puts those files back as they are on the base. No history is rewritten and nothing is pushed.</p>
+    <div class="row prform"><label>Keep on this branch <select id="spKeep">${groups.map((g) => `<option${g === keep ? " selected" : ""}>${esc(g)}</option>`).join("")}</select></label></div>
+    ${groups.map((g) => `<div class="row prform spMove" data-g="${esc(g)}" ${g === keep ? 'hidden' : ""}><label><b>${esc(g)}</b> → <code>${esc(moved(g))}</code>, version:
+      <select class="spVer"><option value="">latest (as on this branch now)</option>${m.groups[g].commits.map((c) => `<option value="${esc(c.split(" ")[0])}">as of ${esc(c.length > 70 ? c.slice(0, 70) + "…" : c)}</option>`).join("")}</select></label></div>`).join("")}
+    <div class="row"><button class="btn" id="spGo">Split the branch</button><span class="small muted" id="spMsg"></span></div>`;
+}
+
+function wireSplit(send, done) {
+  if (!$("#spKeep")) return;
+  $("#spKeep").onchange = () => document.querySelectorAll(".spMove").forEach((el) => { el.hidden = el.dataset.g === $("#spKeep").value; });
+  $("#spGo").onclick = async () => {
+    const keep = $("#spKeep").value, versions = {};
+    document.querySelectorAll(".spMove").forEach((el) => { if (el.dataset.g !== keep) versions[el.dataset.g] = el.querySelector(".spVer").value; });
+    if (!confirm(`Keep ${keep} on this branch and move ${Object.keys(versions).join(", ")} to their own branches? This adds commits locally; nothing is pushed.`)) return;
+    $("#spGo").disabled = true;
+    try { await done(await send(keep, versions)); }
+    catch (e) { const m = $("#spMsg"); if (m) m.textContent = e.message; toast(e.message, 9000); $("#spGo").disabled = false; }
+  };
+}
+
 function mixedList(m) {
   return `<ul class="small">${Object.entries(m.groups).map(([g, v]) => `<li><b>${esc(g)}</b>: ${esc(v.files.slice(0, 6).join(", "))}${v.files.length > 6 ? ` … (${v.files.length})` : ""}${v.commits.length ? `<br><span class="muted">commits: ${esc(v.commits.slice(0, 5).join(" · "))}</span>` : ""}</li>`).join("")}</ul>`;
 }
@@ -782,8 +807,9 @@ async function renderPRResult(rid) {
   const p = await api(`/api/pr/reviews/${encodeURIComponent(rid)}`);
   if (S.prView?.rid !== rid) return;            // the user opened something else meanwhile
   S.prData = p;
-  const mixedBanner = p.mixed ? `<div class="callout warn"><b>This branch mixes ${Object.keys(p.mixed.groups).length} pieces of work.</b> A pull request should carry one; split the branch so each has its own PR. Kiro will not run fix rounds here.${mixedList(p.mixed)}</div>` : "";
   const c = p.counts || {}, waiting = p.status === "awaiting_review", running = p.active || ["queued", "running"].includes(p.status);
+  const mixedBanner = p.split ? `<div class="callout ok"><b>The branch was split.</b><ul class="small">${p.split.map((x) => `<li><b>${esc(x.group)}</b> ${x.kept ? `stays on <code>${esc(x.branch)}</code> (commit ${esc(x.commit)} put the moved files back as on ${esc(p.base_name)})` : `moved to <code>${esc(x.branch)}</code>${x.commit ? ` (commit ${esc(x.commit)}, version of ${esc(x.from)})` : " (it already had them)"}`}</li>`).join("")}</ul>Nothing was pushed. Push each branch and open its own pull request, then <a href="#" id="prAgain">start a new review</a> of <code>${esc(p.branch)}</code>.</div>`
+    : p.mixed ? `<div class="callout warn"><b>This branch mixes ${Object.keys(p.mixed.groups).length} pieces of work.</b> A pull request should carry one, so Kiro will not run fix rounds here.${mixedList(p.mixed)}${running ? "" : splitForm(p.mixed)}</div>` : "";
   const vkey = running ? "pending" : p.status === "completed" ? p.verdict : waiting ? "pending" : null;
   const vb = vkey ? VERDICT[vkey] : ["bad", `Review ${p.status}`, p.error || "Open Live progress to see why, then Resume."];
   const editable = !running;
@@ -829,6 +855,9 @@ async function renderPRResult(rid) {
   if ($("#prSave")) $("#prSave").onclick = () => go2(null);
   if ($("#prFix")) $("#prFix").onclick = () => go2("fix");
   if ($("#prFinish")) $("#prFinish").onclick = () => go2("finish");
+  wireSplit((keep, versions) => api(`/api/pr/reviews/${rid}/split`, { method: "POST", body: JSON.stringify({ keep, versions }) }),
+    async () => { toast("Branch split. Start a new review of it."); await renderPRResult(rid); });
+  if ($("#prAgain")) $("#prAgain").onclick = (e) => { e.preventDefault(); openPR(null, { repo: S.prData.repo }); };
   if ($("#prFixMore")) $("#prFixMore").onclick = async () => {
     try { await save(); await api(`/api/pr/reviews/${rid}/fix`, { method: "POST" }); openRun(rid); await renderPRResult(rid); }
     catch (e) { const m = $("#prMsg"); if (m) m.textContent = e.message; toast(e.message, 9000); }

@@ -406,6 +406,40 @@ class Runner:
         self.db.event(rid, "phase", f"fix round {r} requested by a person: {', '.join(info['fixable'])}")
         self._launch(rid)
 
+    def split_branch(self, repo: str, base: str, keep: str, versions: Optional[Dict[str, str]] = None) -> List[dict]:
+        """Split a mixed branch before any review (the start form)."""
+        if self.active:
+            raise RuntimeError(f"run {self.active} is still active; wait for it to finish")
+        try:
+            return pr_review.split(repo, base or pr_review.suggest_base(pr_review.resolve_repo(repo))["sha"],
+                                   keep, versions)
+        except pr_review.PRReviewError as e:
+            raise ValueError(str(e)) from e
+
+    def pr_split(self, rid: str, keep: str, versions: Optional[Dict[str, str]] = None) -> List[dict]:
+        """Split the mixed branch this review found (harness/pr_review.py `split`). Nothing is
+        pushed and no history is rewritten. The review then describes the old branch, so a new
+        review is needed."""
+        run = self.db.run(rid)
+        if not run or run["kind"] != "pr_review":
+            raise ValueError("unknown PR review")
+        if self.active:
+            raise RuntimeError(f"run {self.active} is still active; wait for it to finish")
+        ctx, sc = run["context"], run["context"]["pr"]
+        if ctx.get("split"):
+            raise ValueError("this branch was already split from this review; start a new review")
+        if pr_review.current_branch(sc["target"]) != sc["branch"]:
+            raise ValueError(f"{sc['repo']} is no longer on {sc['branch']}; check it out first")
+        res = self.split_branch(sc["repo"], sc["base"], keep, versions)
+        ctx["split"] = res
+        self.db.set_context(rid, ctx)
+        for r in res:
+            self.db.event(rid, "phase", f"split: {r['group']} " + (f"stays on {r['branch']}" if r.get("kept") else
+                          f"moved to {r['branch']}" + (f" (commit {r['commit']}, version of {r['from']})" if r["commit"] else
+                                                       " (already there)")))
+        self.db.update_pr_review(rid, reason=f"branch split into {len(res)}; start a new review of {sc['branch']}")
+        return res
+
     def pr_continue(self, rid: str, action: str) -> None:
         """At a waiting triage: `fix` the accepted findings in the next round, or `finish`."""
         run = self.db.run(rid)
